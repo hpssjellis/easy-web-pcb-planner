@@ -1,2 +1,16 @@
 # easy-web-pcb-planner
 A web page to try to communicate your ideas about what should be on a pcb, so an engineer can understand what you are thinking.
+
+
+Started Dec 6th, 2026
+
+Presently changing too fast to give any kind of instructions but try the webpage here
+
+https://hpssjellis.github.io/easy-web-pcb-planner/index.html
+
+
+
+
+
+
+and see if you can design a pcb that an engineer would understand what you want.
