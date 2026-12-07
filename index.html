@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v005</title>
+<title>Software to PCB Bridge v006</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,12 +21,13 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v005</b>
+  <b>Software to PCB Bridge v006</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()">Add Component</button>
   <button onclick="document.getElementById('myFile').click()">Import JSON</button>
-  <button onclick="myExportEasyEda()">Export EasyEDA JSON</button>
-  <label title="Add the concept as a new PCB sheet in the exported project"><input type="checkbox" id="myAddPcb" checked> add concept PCB sheet</label>
+  <button onclick="myExportEasyEda()" title="Imported file: round trip. New board: a PCB document">Export EasyEDA JSON</button>
+  <button onclick="myExportConcept()" title="Always a fresh PCB document made from the concept">Export concept PCB</button>
+  <label title="Stores the concept inside the file (head.c_para) so this page can reload it. Off by default."><input type="checkbox" id="myEmbed"> embed concept</label>
   <button onclick="myDownload('backup.json', JSON.stringify(myBoard), 'application/json')">Save Backup</button>
   <button onclick="myDownload('handoff-report.md', myMakeReport(), 'text/markdown')">Handoff Report</button>
   <button onclick="myRoundTrip()">Round-Trip Test</button>
@@ -536,7 +537,6 @@ function myBoardSize() {
 
 function myResetBoard() {
   myBoard = myNewBoard();
-  document.getElementById('myAddPcb').checked = true;
   mySelected = null;
   document.getElementById('myReport').innerHTML = 'Nothing imported yet.';
   myFit();
@@ -582,7 +582,6 @@ function myLoadPrebuild(myIndex) {
   mySelected = null;
   myPadSel = null;
   myToPick = null;
-  document.getElementById('myAddPcb').checked = true;
   document.getElementById('myReport').innerHTML = 'Nothing imported yet.';
   myFit();
   myRefresh();
@@ -1039,29 +1038,49 @@ function myToMm(myValue, myOrigin) {
   return (myValue - myOrigin) * myUnit;
 }
 
+// Layout of a Standard PCB document follows docs.easyeda.com "EasyEDA Standard Edition Document Format":
+// head, canvas, shape, layers, objects, BBox, preference, DRCRULE, netColors. Units are 10 mil (0.254 mm), Y grows downward.
 var myLayerList = ['1~TopLayer~#FF0000~true~true~true~', '2~BottomLayer~#0000FF~true~false~true~', '3~TopSilkLayer~#FFCC00~true~false~true~', '4~BottomSilkLayer~#66CC33~true~false~true~',
   '5~TopPasteMaskLayer~#808080~true~false~true~', '6~BottomPasteMaskLayer~#800000~true~false~true~', '7~TopSolderMaskLayer~#800080~true~false~true~0.3', '8~BottomSolderMaskLayer~#AA00FF~true~false~true~0.3',
   '9~Ratlines~#6464FF~true~false~true~', '10~BoardOutLine~#FF00FF~true~false~true~', '11~Multi-Layer~#C0C0C0~true~false~true~', '12~Document~#FFFFFF~true~false~true~',
   '13~TopAssembly~#33CC99~false~false~false~', '14~BottomAssembly~#5555FF~false~false~false~', '15~Mechanical~#F022F0~false~false~false~', '19~3DModel~#66CCFF~false~false~false~'];
+var myObjectList = ['All~true~false', 'Component~true~true', 'Prefix~true~true', 'Name~true~false', 'Track~true~true', 'Pad~true~true', 'Via~true~true', 'Hole~true~true', 'Copper_Area~true~true',
+  'Circle~true~true', 'Arc~true~true', 'Solid_Region~true~true', 'Text~true~true', 'Image~true~true', 'Rect~true~true', 'Dimension~true~true', 'Protractor~true~true'];
 
-// shapes made by this page. Their ids contain "myGen" so they can be told apart from original records
-function myGenerateShapes() {
+// text that goes inside a "~" delimited record must not contain the record separators
+function myClean(myText) {
+  return String(myText).replace(/[~\r\n\t]+/g, ' ').replace(/#@\$/g, ' ').replace(/\^\^/g, ' ').replace(/`/g, "'").trim();
+}
+
+// shapes made by this page. Their ids start with "ggemg" so they can be told apart from original records.
+// myConceptOnly = the file holds only the concept, so it needs its own board outline.
+function myGenerateShapes(myConceptOnly) {
   mySyncBoard();
+  var myConcept = myConceptOnly || !myBoard.originalDoc || myHasParts() || myBoard.notes.length > 0;
+  if (!myConcept) return [];
   var myOx = myBoard.originX, myOy = myBoard.originY;
   var myList = [], myCount = 0;
   function myPt(myX, myY) { return myToUnit(myX, myOx) + ' ' + myToUnit(myY, myOy); }
-  function myId() { myCount++; return 'myGen' + myCount; }
-  function myText(myX, myY, myString, myLayer, mySize) { return 'TEXT~L~' + myToUnit(myX, myOx) + '~' + myToUnit(myY, myOy) + '~0.6~0~0~' + (myLayer || 12) + '~~' + (mySize || 6) + '~' + myString + '~~~~' + myId() + '~0'; }
-
-  if (!myBoard.hasOutline && (myHasParts() || !myBoard.originalDoc)) {
-    var myW = myBoard.width, myH = myBoard.height;
-    myList.push('TRACK~1~10~~' + [myPt(0, 0), myPt(myW, 0), myPt(myW, myH), myPt(0, myH), myPt(0, 0)].join(' ') + '~' + myId() + '~0');
+  function myId() { myCount++; return 'ggemg' + myCount; }
+  function myTrack(myWidth, myLayer, myPts) { return ['TRACK', myWidth, myLayer, '', myPts.join(' '), myId(), '0'].join('~'); }
+  // TEXT~type~x~y~strokeWidth~rotation~mirror~layer~net~fontSize~text~pathStr~display~gId~fontFamily~locked
+  function myText(myX, myY, myString, myLayer, mySize) {
+    return ['TEXT', 'L', myToUnit(myX, myOx), myToUnit(myY, myOy), 0.8, 0, 0, myLayer || 12, '', mySize || 6, myClean(myString), '', '', myId(), '', '0'].join('~');
   }
+
+  if (myConceptOnly || !myBoard.hasOutline) {
+    var myW = myBoard.width, myH = myBoard.height;
+    myList.push(myTrack(1, 10, [myPt(0, 0), myPt(myW, 0), myPt(myW, myH), myPt(0, myH), myPt(0, 0)]));
+  }
+  myList.push(myText(0, -3, 'Board: ' + myBoard.name, 12, 8));
+  myBoard.notes.forEach(function(myN, myI) {
+    myList.push(myText(0, myBoard.height + 4 + myI * 3.5, 'REQ [' + myN.pri + '] ' + myN.text, 12, 6));
+  });
   // concept parts, pins and functional connections go on layer 12 (document layer), never on copper.
   // silkscreen text (parts with no pins) goes on the top silk layer 3.
   myBoard.components.forEach(function(myC) {
     if (myIsSilk(myC)) {
-      myList.push(myText(myC.x, myC.y, String(myC.label).replace(/\n/g, ' '), 3, Math.max(4, Math.round(myC.h / myUnit * 0.7))));
+      myList.push(myText(myC.x, myC.y, myC.label, 3, Math.max(4, Math.round(myC.h / myUnit * 0.7))));
       return;
     }
     if (!myC.isBoard) {
@@ -1070,7 +1089,7 @@ function myGenerateShapes() {
         var myDx = myS[0] * myC.w / 2, myDy = myS[1] * myC.h / 2;
         return myPt(myC.x + myDx * Math.cos(myAngle) - myDy * Math.sin(myAngle), myC.y + myDx * Math.sin(myAngle) + myDy * Math.cos(myAngle));
       });
-      myList.push('TRACK~0.3~12~~' + myCorners.join(' ') + '~' + myId() + '~0');
+      myList.push(myTrack(1, 12, myCorners));
       myList.push(myText(myC.x, myC.y, myC.label + ': ' + myC.name));
     }
     myC.pins.forEach(function(myPin, myIdx) {
@@ -1078,58 +1097,77 @@ function myGenerateShapes() {
       // SMD pin = square, THT pin = eight sided circle
       var myShape = myPin.tht ? [0, 1, 2, 3, 4, 5, 6, 7, 8].map(function(myS) { return myPt(myPos.x + 0.7 * Math.cos(myS * Math.PI / 4), myPos.y + 0.7 * Math.sin(myS * Math.PI / 4)); })
         : [myPt(myPos.x - 0.6, myPos.y - 0.6), myPt(myPos.x + 0.6, myPos.y - 0.6), myPt(myPos.x + 0.6, myPos.y + 0.6), myPt(myPos.x - 0.6, myPos.y + 0.6), myPt(myPos.x - 0.6, myPos.y - 0.6)];
-      myList.push('TRACK~0.2~12~~' + myShape.join(' ') + '~' + myId() + '~0');
-      myList.push(myText(myPos.x, myPos.y, myC.label + '.' + (myIdx + 1) + (myPin.name !== String(myIdx + 1) ? ' ' + myPin.name : '') + (myPin.tht ? ' THT' : '')));
+      myList.push(myTrack(0.6, 12, myShape));
+      myList.push(myText(myPos.x, myPos.y, myC.label + '.' + (myIdx + 1) + (myPin.name !== String(myIdx + 1) ? ' ' + myPin.name : '') + (myPin.tht ? ' THT' : ''), 12, 4));
     });
   });
   myBoard.connections.forEach(function(myK) {
     if (!myGet(myK.from) || !myGet(myK.to)) return;
     var myA = myEndPos(myK, 'from'), myB = myEndPos(myK, 'to');
-    var myPts = [myA].concat(myK.waypoints || [], [myB]).map(function(myP) { return myPt(myP.x, myP.y); });
-    myList.push('TRACK~0.2~12~~' + myPts.join(' ') + '~' + myId() + '~0');
-    myList.push(myText((myA.x + myB.x) / 2, (myA.y + myB.y) / 2, myK.type + ' ' + myK.signal));
+    myList.push(myTrack(0.6, 12, [myA].concat(myK.waypoints || [], [myB]).map(function(myP) { return myPt(myP.x, myP.y); })));
+    myList.push(myText((myA.x + myB.x) / 2, (myA.y + myB.y) / 2, myK.type + ' ' + myK.signal, 12, 4));
   });
   return myList;
 }
 
-function myNewPcb(myShapes, myConceptText) {
-  return {docType:'3', title:'PCB_1', description:myConceptText,
-    dataStr:{head:{docType:'3', editorVersion:'6.5.61', newgId:true, c_para:{}, hasIdFlag:true, x:'0', y:'0'},
-      canvas:'CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~1~mil~1~45~visible~0.5~' + myBoard.originX + '~' + myBoard.originY + '~0',
-      shape:myShapes, layers:myLayerList.slice()}};
-}
-
-// builds the same kind of project file EasyEDA itself exports (docType 5 with schematics / pcbs lists).
-// An imported file is cloned and only its PCB shapes are replaced, so everything else stays as it was.
-function myBuildJson() {
-  var myGen = myGenerateShapes();
-  var myConcept = {name:myBoard.name, width:myBoard.width, height:myBoard.height, thickness:myBoard.thickness,
+function myConceptData() {
+  return {name:myBoard.name, width:myBoard.width, height:myBoard.height, thickness:myBoard.thickness,
     originX:myBoard.originX, originY:myBoard.originY, components:myBoard.components, connections:myBoard.connections,
     notes:myBoard.notes, nextId:myBoard.nextId, hasOutline:myBoard.hasOutline};
-  var myConceptText = 'myConcept:' + JSON.stringify(myConcept);
-  var myDoc, myNode = null, myParent = null;
-  if (myBoard.originalDoc) {
-    myDoc = JSON.parse(JSON.stringify(myBoard.originalDoc));
-    var myFound = [];
-    myFindDocs(myDoc, '', myFound);
-    var myHit = myFound.find(function(myD) { return myD.docType === '3'; });
-    if (myHit) { myNode = myHit.node; myParent = myHit.parent; }
-  } else {
-    myDoc = {editorVersion:'6.5.61', docType:'5', title:myBoard.name, description:'', colors:{}, schematics:[], pcbs:[]};
+}
+
+function myPcbDoc(myShapes, myEmbed) {
+  var myOx = myBoard.originX, myOy = myBoard.originY;
+  var myPara = {};
+  if (myEmbed) myPara.myConcept = JSON.stringify(myConceptData());
+  return {
+    head:{docType:'3', editorVersion:'6.5.61', newgId:true, c_para:myPara, hasIdFlag:true},
+    canvas:'CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~~0.5~' + myOx + '~' + myOy + '~0~yes',
+    shape:myShapes,
+    layers:myLayerList.slice(),
+    objects:myObjectList.slice(),
+    BBox:{x:myOx, y:myOy, width:+(myBoard.width / myUnit).toFixed(1), height:+(myBoard.height / myUnit).toFixed(1)},
+    preference:{hideFootprints:'', hideNets:''},
+    DRCRULE:{Default:{trackWidth:1, clearance:0.6, viaHoleDiameter:2.4, viaHoleD:1.2}, isRealtime:false, isDrcOnRoutingOrPlaceVia:false, checkObjectToCopperarea:true, showDRCRangeLine:true},
+    netColors:{}
+  };
+}
+
+// a new board becomes a PCB document. An imported file is cloned and only its PCB shapes are replaced;
+// an imported schematic (which has no PCB) goes back unchanged.
+function myBuildJson(myEmbed) {
+  if (!myBoard.originalDoc) return JSON.stringify(myPcbDoc(myGenerateShapes(false), myEmbed), null, 2);
+  var myDoc = JSON.parse(JSON.stringify(myBoard.originalDoc));
+  var myFound = [];
+  myFindDocs(myDoc, '', myFound);
+  var myHit = myFound.find(function(myD) { return myD.docType === '3'; });
+  var myGen = myHit ? myGenerateShapes(false) : [];
+  var myEmbedNow = !!myEmbed && myHasParts();
+  if (!myHit || (!myGen.length && !myEmbedNow)) return JSON.stringify(myDoc, null, 2);
+  var myNode = myHit.node;
+  myNode.shape = myBoard.rawShapes.concat(myGen);
+  if (myEmbedNow) {
+    myNode.head = myNode.head || {};
+    myNode.head.c_para = myNode.head.c_para || {};
+    myNode.head.c_para.myConcept = JSON.stringify(myConceptData());
   }
-  if (myNode) {
-    myNode.shape = myBoard.rawShapes.concat(myGen);
-    if (myParent && myHasParts() && (!myParent.description || myParent.description.indexOf('myConcept:') === 0)) myParent.description = myConceptText;
-  } else if (!myBoard.originalDoc || (myHasParts() && document.getElementById('myAddPcb').checked)) {
-    myDoc.pcbs = myDoc.pcbs || [];
-    myDoc.pcbs.push(myNewPcb(myBoard.rawShapes.concat(myGen), myConceptText));
-  }
+  if (myHit.holder && myHit.wasString) myHit.holder[myHit.key] = JSON.stringify(myNode);
   return JSON.stringify(myDoc, null, 2);
 }
 
+function myBuildConcept(myEmbed) {
+  return JSON.stringify(myPcbDoc(myGenerateShapes(true), myEmbed), null, 2);
+}
+
 function myExportEasyEda() {
-  myDownload('pcb-concept-easyeda.json', myBuildJson(), 'application/json');
-  myMsg('Exported. Concept parts and connections are drawn on layer 12 (document), not as copper.\nOpen it in EasyEDA Standard and check it before trusting it.');
+  myDownload(myBoard.originalDoc ? 'easyeda-roundtrip.json' : 'pcb-concept-easyeda.json', myBuildJson(document.getElementById('myEmbed').checked), 'application/json');
+  myMsg(myBoard.originalDoc ? 'Exported your imported file with only its PCB shapes updated (a schematic goes back unchanged).' :
+    'Exported a PCB document. In EasyEDA Standard use File > Open > EasyEDA Source.\nConcept parts, pins and connections are on layer 12 (Document), silkscreen text on layer 3. No copper is drawn.');
+}
+
+function myExportConcept() {
+  myDownload('pcb-concept-easyeda.json', myBuildConcept(document.getElementById('myEmbed').checked), 'application/json');
+  myMsg('Exported the concept as a PCB document. In EasyEDA Standard use File > Open > EasyEDA Source.\nParts, pins and connections are on layer 12 (Document), silkscreen text on layer 3.');
 }
 
 function myDownload(myName, myText, myMime) {
@@ -1142,19 +1180,20 @@ function myDownload(myName, myText, myMime) {
 
 // ---------- EasyEDA import ----------
 // finds every "shape" array anywhere in the file (top level, dataStr, schematics, pcbs)
-function myFindDocs(myNode, myPath, myOut, myParent) {
+function myFindDocs(myNode, myPath, myOut, myParent, myHolder, myKey, myWasString) {
   if (!myNode || typeof myNode !== 'object') return;
   if (Array.isArray(myNode.shape)) {
-    myOut.push({path:myPath || '/', shape:myNode.shape, node:myNode, parent:myParent || null,
+    myOut.push({path:myPath || '/', shape:myNode.shape, node:myNode, parent:myParent || null, holder:myHolder || null, key:myKey, wasString:!!myWasString,
       docType:String((myNode.head && myNode.head.docType) || myNode.docType || ''),
       desc:(myParent && typeof myParent.description === 'string') ? myParent.description : ''});
   }
-  Object.keys(myNode).forEach(function(myKey) {
-    var myVal = myNode[myKey];
-    if (myKey === 'dataStr' && typeof myVal === 'string' && myVal.charAt(0) === '{') {
-      try { myVal = JSON.parse(myVal); } catch (myErr) { return; }
+  Object.keys(myNode).forEach(function(myName) {
+    var myVal = myNode[myName], myStr = false;
+    // some EasyEDA versions store dataStr as a JSON string. Parse it, but remember it was a string.
+    if (myName === 'dataStr' && typeof myVal === 'string' && myVal.charAt(0) === '{') {
+      try { myVal = JSON.parse(myVal); myStr = true; } catch (myErr) { return; }
     }
-    if (myVal && typeof myVal === 'object') myFindDocs(myVal, myPath + '/' + myKey, myOut, myNode);
+    if (myVal && typeof myVal === 'object') myFindDocs(myVal, myPath + '/' + myName, myOut, myNode, myNode, myName, myStr);
   });
 }
 
@@ -1302,6 +1341,10 @@ function myParseRaw(myText) {
   if (!myConceptData && myPcb.desc && myPcb.desc.indexOf('myConcept:') === 0) {
     try { myConceptData = JSON.parse(myPcb.desc.substring(10)); } catch (myErr) { myConceptData = null; }
   }
+  var myPara = myPcb.node.head && myPcb.node.head.c_para;
+  if (!myConceptData && myPara && typeof myPara.myConcept === 'string') {
+    try { myConceptData = JSON.parse(myPara.myConcept); } catch (myErr) { myConceptData = null; }
+  }
   var myHasConcept = !!myConceptData;
   if (myHasConcept) Object.assign(myB, myConceptData);
   myB.originalDoc = myJ;
@@ -1309,7 +1352,7 @@ function myParseRaw(myText) {
   myShapeList.forEach(function(myS) {
     var myType = typeof myS === 'string' ? myS.split('~')[0] : 'OBJECT';
     myStats[myType] = (myStats[myType] || 0) + 1;
-    if (myHasConcept && typeof myS === 'string' && myS.indexOf('~myGen') >= 0) return;
+    if (myHasConcept && typeof myS === 'string' && (myS.indexOf('~ggemg') >= 0 || myS.indexOf('~myGen') >= 0)) return;
     myB.rawShapes.push(myS);
   });
   myB.stats = myStats;
@@ -1366,7 +1409,6 @@ async function myImport(myEvent) {
   try {
     var myText = await myFile.text();
     myBoard = myParse(myText);
-    document.getElementById('myAddPcb').checked = myBoard.sourceFormat !== 'schematic';
     mySelected = null;
     myFit();
     myRefresh();
@@ -1381,15 +1423,13 @@ async function myImport(myEvent) {
 // ---------- round trip test ----------
 function myRoundTrip() {
   try {
-    var myText = myBuildJson();
-    var myB2 = myParse(myText);
     var myDiff = [];
     function myCheck(myName, myA, myB) { if (myA !== myB) myDiff.push(myName + ': ' + myA + ' vs ' + myB); }
+    var myB2 = myParse(myBuildConcept(true));
     myCheck('width', myBoard.width, myB2.width);
     myCheck('height', myBoard.height, myB2.height);
     myCheck('components', myBoard.components.length, myB2.components.length);
     myCheck('connections', myBoard.connections.length, myB2.connections.length);
-    myCheck('preserved raw records', myBoard.rawShapes.length, myB2.rawShapes.length);
     myBoard.components.forEach(function(myC) {
       var myD = myB2.components.find(function(myX) { return myX.id === myC.id; });
       if (!myD) { myDiff.push('missing component ' + myC.label); return; }
@@ -1403,11 +1443,10 @@ function myRoundTrip() {
     });
     var myNote = '';
     if (myBoard.originalDoc) {
-      var myAdds = myHasParts() && document.getElementById('myAddPcb').checked;
-      var mySame = JSON.stringify(JSON.parse(myText)) === JSON.stringify(myBoard.originalDoc);
-      myNote = mySame ? '\nThe export is IDENTICAL to the file you imported.' : (myAdds ? '\nThe export differs from the imported file only because a concept PCB sheet is added.' : '\nWARNING: the export differs from the imported file.');
+      var mySame = JSON.stringify(JSON.parse(myBuildJson(false))) === JSON.stringify(myBoard.originalDoc);
+      myNote = mySame ? '\nThe round-trip export is IDENTICAL to the file you imported.' : '\nThe round-trip export differs from the imported file (expected if you added parts or notes to an imported PCB).';
     }
-    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Round trip OK: ' + myB2.components.length + ' components, ' + myB2.connections.length + ' connections, ' + myB2.rawShapes.length + ' preserved records.') + myNote + '\nThis only tests this page against itself, not against EasyEDA.');
+    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Concept round trip OK: ' + myB2.components.length + ' components, ' + myB2.connections.length + ' connections.') + myNote + '\nThis only tests this page against itself, not against EasyEDA.');
   } catch (myErr) {
     myMsg('Round trip error: ' + myErr.message);
   }
