@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v009</title>
+<title>Software to PCB Bridge v010</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v009</b>
+  <b>Software to PCB Bridge v010</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -86,6 +86,11 @@ pre{white-space:pre-wrap;margin:0}
   <button onclick="myLlmUndo()">Undo Send</button>
   <button onclick="myLlmCopyState()">Copy board state</button>
   <button onclick="myLoadPrompt()" title="Puts llm-prompt-prep.txt in the box above and copies it, so you can paste it to an LLM">Load LLM prompt</button>
+  <h4>EasyEDA part data (real footprints)</h4>
+  <div style="font-size:12px;color:#aaa">Gets the real footprint name and UUID for parts with an LCSC number. If the browser blocks the automatic request, open the link shown in Messages, copy the page text and paste it here.</div>
+  <textarea id="myEdaText" rows="3" placeholder="Paste text from https://easyeda.com/api/products/C17902/components here"></textarea>
+  <button onclick="myGetFootprints()" title="Asks easyeda.com for the footprint of every part with an LCSC number">Get footprints</button>
+  <button onclick="myApplyPasted()">Apply pasted data</button>
   <h4>Messages</h4>
   <pre id="myMsg">Drag blocks on the board. Click a block to edit it.</pre>
   <h4>Import Report</h4>
@@ -549,16 +554,19 @@ function myResetBoard() {
 
 // ---------- real parts: EasyEDA footprint + LCSC number ----------
 // Standard 1206 parts, large enough to hand place and for the Voltera V-One.
-// package = EasyEDA footprint name. tier: Basic = no extra JLCPCB part fee, blank = not checked.
+// package + puuid = real EasyEDA footprint name and footprint UUID. They are only filled in where they came from
+// EasyEDA's own API data (R1206 from the record of LCSC part C5127775, pads 1 and 2).
+// hint = a footprint name seen in EasyEDA projects but NOT verified, so it is never written to the file.
+// tier: Basic = no extra JLCPCB part fee, blank = not checked.
 // check = polarity warning shown in the part window, the export message and the BOM.
 var myPartTypes = {
-  Resistor:{package:'R1206', prefix:'R', pins:['1', '2'], w:5, h:2.5},
-  Capacitor:{package:'C1206', prefix:'C', pins:['1', '2'], w:5, h:2.5},
-  LED:{package:'LED1206-R-RD', prefix:'LED', pins:['K', 'A'], w:5, h:2.5,
+  Resistor:{package:'R1206', puuid:'8e9b1be4bcb6420dbd1d09bf04b02792', verified:true, pads:['1', '2'], prefix:'R', pins:['1', '2'], w:5, h:2.5},
+  Capacitor:{package:'', hint:'C1206', prefix:'C', pins:['1', '2'], w:5, h:2.5},
+  LED:{package:'', hint:'LED1206-R-RD', prefix:'LED', pins:['K', 'A'], w:5, h:2.5,
     check:'LED polarity: pin 1 is K (cathode), pin 2 is A (anode). Check that pad 1 of the EasyEDA footprint is the cathode before ordering.'},
-  Battery:{package:'BAT-TH_CR2032-BS-6-1', prefix:'BT', pins:['+', '-'], w:22, h:18, tht:true,
+  Battery:{package:'', hint:'BAT-TH_CR2032-BS-6-1', prefix:'BT', pins:['+', '-'], w:22, h:18, tht:true,
     check:'Battery polarity: pin 1 is +. Check pad 1 of the EasyEDA footprint before ordering.'},
-  Connector:{package:'HDR-1X2/2.54', prefix:'J', pins:['1', '2'], w:5.1, h:2.5, tht:true}
+  Connector:{package:'', hint:'HDR-1X2/2.54', prefix:'J', pins:['1', '2'], w:5.1, h:2.5, tht:true}
 };
 
 var myCatalog = [
@@ -579,7 +587,7 @@ var myCatalog = [
   {type:'Capacitor', value:'10uF', text:'Capacitor 10uF 50V X5R 1206', lcsc:'C13585', mfr:'Samsung', mpn:'CL31A106KBHNNNE', tier:'Basic'},
   {type:'Capacitor', value:'22uF', text:'Capacitor 22uF 25V X5R 1206', lcsc:'C12891', mfr:'Samsung', mpn:'CL31A226KAHNNNE', tier:'Basic'},
   {type:'LED', value:'Red', text:'LED red 1206', lcsc:'C49018', mfr:'KENTO', mpn:'KT-1206R', tier:''},
-  {type:'LED', value:'Green', text:'LED green 1206', lcsc:'C14641', mfr:'KENTO', mpn:'KT-1206G', tier:'', package:'LED1206-RD'},
+  {type:'LED', value:'Green', text:'LED green 1206', lcsc:'C14641', mfr:'KENTO', mpn:'KT-1206G', tier:'', hint:'LED1206-RD'},
   {type:'LED', value:'White', text:'LED white 1206', lcsc:'C71796', mfr:'KENTO', mpn:'KT-1206W', tier:''},
   {type:'Battery', value:'CR2032', text:'Battery holder CR2032 SMD', lcsc:'C70377', mfr:'QIJEY', mpn:'CR2032-BS-6-1', tier:'Extended'},
   {type:'Connector', value:'1x2', text:'Header 1x2 2.54mm female', lcsc:'C49661', mfr:'BOOMELE', mpn:'2.54-1*2PFemale', tier:''}
@@ -622,7 +630,12 @@ function myApplyPart(myC, myItem) {
   myC.mpn = myItem.mpn;
   myC.tier = myItem.tier;
   myC.value = myItem.value;
-  myC.package = myItem.package || myT.package;
+  myC.package = myT.package || '';
+  myC.puuid = myT.puuid || '';
+  myC.suuid = '';
+  myC.fpVerified = !!myT.verified;
+  myC.fpHint = myItem.hint || myT.hint || '';
+  myC.pads = myT.pads || [];
   myC.check = myT.check || '';
   myC.name = myItem.text;
   myC.w = myT.w;
@@ -665,9 +678,21 @@ function myPartPicker(myC) {
   if (myC.isBoard || myIsSilk(myC)) return '';
   return '<h4>Real part (EasyEDA footprint + LCSC)</h4>Type <select onchange="myPickType(this.value)">' + myTypeOptions(myC.kind, '(custom)') + '</select>' +
     'Part <select onchange="myPickPart(this.value)">' + myPartOptions(myC.kind, myC.part) + '</select>' +
-    myField('Value (shown on schematic)', 'value', myC.value || '') + myField('Footprint (EasyEDA name)', 'package', myC.package || '') +
-    myField('LCSC part #', 'lcsc', myC.lcsc || '') +
+    myField('Value (shown on schematic)', 'value', myC.value || '') + myField('Footprint name (only if you know it exists in EasyEDA)', 'package', myC.package || '') +
+    myField('LCSC part #', 'lcsc', myC.lcsc || '') + myFpStatusHtml(myC) +
     (myC.check ? '<div style="color:#fc6">' + myEsc(myC.check) + '</div>' : '') + '<h4>Part</h4>';
+}
+
+function myFpState(myC) {
+  if (myC.package && myC.fpVerified) return 'verified';
+  return myC.package ? 'typed' : 'none';
+}
+
+function myFpStatusHtml(myC) {
+  var myState = myFpState(myC);
+  if (myState === 'verified') return '<div style="color:#8f8">Footprint verified: ' + myEsc(myC.package) + ' (real EasyEDA footprint, UUID ' + myEsc(myC.puuid.substring(0, 8)) + '...' + (myC.pads && myC.pads.length ? ', pads ' + myEsc(myC.pads.join(',')) : '') + ')</div>';
+  if (myState === 'typed') return '<div style="color:#fc6">Footprint name typed by you. EasyEDA looks it up by name (My Parts, then System library). Not verified here.</div>';
+  return '<div style="color:#f88">No footprint yet.' + (myC.fpHint ? ' Likely EasyEDA name (not verified): ' + myEsc(myC.fpHint) + '.' : '') + ' Use Get footprints (right panel) or assign it in EasyEDA Footprint Manager.</div>';
 }
 
 function myPickType(myType) {
@@ -983,6 +1008,7 @@ function myLive(myKey, myValue) {
     if (isNaN(myValue) || ((myKey === 'w' || myKey === 'h') && myValue <= 0)) return;
   }
   myComp[myKey] = myValue;
+  if (myKey === 'package') { myComp.fpVerified = false; myComp.puuid = ''; myComp.suuid = ''; myComp.pads = []; }
   document.getElementById('myWinTitle').textContent = myWinTitle(myComp);
   myBuild3d();
   myDrawLists();
@@ -1253,16 +1279,17 @@ var mySmallKinds = ['Resistor', 'Capacitor', 'LED', 'Battery'];
 
 function mySymbolSize(myC, myNets) {
   var myLeft = Math.ceil(myC.pins.length / 2), myRight = myC.pins.length - myLeft;
-  var myNameL = 0, myNameR = 0, myNetL = 0, myNetR = 0;
+  var myNameL = 0, myNameR = 0, myNetL = 0, myNetR = 0, myConnL = 0, myConnR = 0;
   myC.pins.forEach(function(myP, myI) {
-    var myNet = (myNets[myC.id + ':' + myI] || [''])[0].length;
-    if (myI < myLeft) { myNameL = Math.max(myNameL, myP.name.length); myNetL = Math.max(myNetL, myNet); }
-    else { myNameR = Math.max(myNameR, myP.name.length); myNetR = Math.max(myNetR, myNet); }
+    var myList = myNets[myC.id + ':' + myI];
+    var myNet = (myList || [''])[0].length;
+    if (myI < myLeft) { myNameL = Math.max(myNameL, myP.name.length); myNetL = Math.max(myNetL, myNet); if (myList) myConnL++; }
+    else { myNameR = Math.max(myNameR, myP.name.length); myNetR = Math.max(myNetR, myNet); if (myList) myConnR++; }
   });
   var mySmall = myC.pins.length === 2 && mySmallKinds.indexOf(myC.kind) >= 0;
-  var myEdge = myPinLen + myStubLen + 10;
+  var myEdge = myPinLen + myStubLen + 20;
   return {left:myLeft, small:mySmall, w:mySmall ? 20 : Math.max(80, Math.ceil(((myNameL + myNameR) * myCharW + 30) / 10) * 10), h:Math.max(myLeft, myRight, 1) * myPinGap,
-    extL:myEdge + myNetL * myCharW, extR:myEdge + myNetR * myCharW, extT:36, extB:10};
+    extL:myEdge + 10 * Math.min(myConnL, 6) + myNetL * myCharW, extR:myEdge + 10 * Math.min(myConnR, 6) + myNetR * myCharW, extT:36, extB:10};
 }
 
 function myOverlap(myA, myB) {
@@ -1321,18 +1348,18 @@ function myPinDot(myP, myI) {
 
 // T~kind~x~y~rotation~color~font~size~weight~style~baseline~type~text~visible~anchor~id
 function myTextRec(myKind, myX, myY, myString, myAnchor) {
-  return ['T', myKind, myX, myY, 0, '#000080', 'Arial', '9pt', '', '', '', 'comment', myClean(myString), 1, myAnchor, myNextId()].join('~');
+  return ['T', myKind, myX, myY, 0, '#000080', 'Arial', '9pt', '', '', '', 'comment', myClean(myString), 1, myAnchor, myNextId(), 0, ''].join('~');
 }
 
 // the little symbols for two pin parts: resistor box, capacitor plates, LED triangle, battery plates
 function mySmallGraphics(myP) {
   var myC = myP.c, myX = myP.bx, myY = myP.by + myPinGap / 2, myOut = [];
   function myLine(myPoints, myWidth, myFill) {
-    myOut.push(['PL', myPoints, '#880000', myWidth, 0, myFill || 'none', myNextId()].join('~'));
+    myOut.push(['PL', myPoints, '#880000', myWidth, 0, myFill || 'none', myNextId(), 0].join('~'));
   }
   function myPts() { return Array.prototype.slice.call(arguments).join(' '); }
   if (myC.kind === 'Resistor') {
-    myOut.push(['R', myX, myY - 4, '', '', 20, 8, '#880000', 1, 0, '#FFFFCC', myNextId()].join('~'));
+    myOut.push(['R', myX, myY - 4, '', '', 20, 8, '#880000', 1, 0, '#FFFFCC', myNextId(), 0, ''].join('~'));
   }
   if (myC.kind === 'Capacitor') {
     myLine(myPts(myX, myY, myX + 8, myY), 1);
@@ -1359,14 +1386,18 @@ function mySmallGraphics(myP) {
 }
 
 // attributes EasyEDA reads: package picks the PCB footprint, Supplier Part is the LCSC number
+// ---------- footprint state ----------
+// verified = name and UUID came from EasyEDA data, typed = name typed by the user, none = nothing
+// attributes EasyEDA reads: package picks the PCB footprint by name, Supplier Part is the LCSC number
 function myPartAttrs(myC) {
   var myPrefix = (myC.label.match(/^[A-Za-z]+/) || ['U'])[0].toUpperCase();
   var myAttrs = [];
   if (myC.package) myAttrs.push('package', myClean(myC.package));
-  myAttrs.push('nameAlias', 'Value', 'Contributor', 'Easy Web PCB Planner', 'spicePre', myPrefix);
-  if (myC.lcsc) myAttrs.push('Supplier Part', myClean(myC.lcsc), 'Supplier', 'LCSC');
-  if (myC.mpn) myAttrs.push('Manufacturer Part', myClean(myC.mpn));
-  if (myC.mfr) myAttrs.push('Manufacturer', myClean(myC.mfr));
+  myAttrs.push('nameAlias', 'Value', 'Value', myClean(myC.value || myC.name), 'Contributor', 'Easy Web PCB Planner', 'spicePre', myPrefix);
+  if (myC.lcsc) myAttrs.push('BOM_Supplier Part', myClean(myC.lcsc), 'BOM_Supplier', 'LCSC', 'Supplier Part', myClean(myC.lcsc), 'Supplier', 'LCSC');
+  if (myC.mpn) myAttrs.push('BOM_Manufacturer Part', myClean(myC.mpn), 'Manufacturer Part', myClean(myC.mpn));
+  if (myC.mfr) myAttrs.push('BOM_Manufacturer', myClean(myC.mfr), 'Manufacturer', myClean(myC.mfr));
+  if (myC.tier) myAttrs.push('JLCPCB Part Class', myC.tier === 'Basic' ? 'Basic Part' : 'Extended Part');
   if (!myC.isBoard) myAttrs.push('Board Position (mm)', 'x=' + Math.round(myC.x * 10) / 10 + ' y=' + Math.round(myC.y * 10) / 10 + ' rot=' + myC.rot);
   [['Concept Name', myC.name], ['Voltage', myC.voltage], ['Protocol', myC.protocol], ['Notes', myC.notes]].forEach(function(myA) {
     if (myA[1]) myAttrs.push(myA[0], myClean(myA[1]));
@@ -1374,11 +1405,19 @@ function myPartAttrs(myC) {
   return myAttrs;
 }
 
+// LIB~x~y~attributes~rotation~importFlag~id~puuid~uuid~locked~bindPcbId~convertToPcb~addIntoBom
+// puuid is the UUID of the bound PCB footprint. It is only written when it came from real EasyEDA data.
+function myLibHead(myP) {
+  var myC = myP.c, myBound = myC.fpVerified && myC.package && myC.puuid;
+  return ['LIB', myP.bx, myP.by, myPartAttrs(myC).join('`') + '`', '', 0, myNextId(), myBound ? myC.puuid : '', myBound ? (myC.suuid || '') : '', 0, '',
+    myC.isBoard ? 'no' : 'yes', myC.isBoard ? 'no' : 'yes'].join('~');
+}
+
 function myPartRec(myP) {
   var myC = myP.c, myS = myP.size;
-  var myItems = ['LIB~' + myP.bx + '~' + myP.by + '~' + myPartAttrs(myC).join('`') + '`~~0~' + myNextId()];
+  var myItems = [myLibHead(myP)];
   if (myS.small) mySmallGraphics(myP).forEach(function(myRec) { myItems.push(myRec); });
-  else myItems.push(['R', myP.bx, myP.by, '', '', myS.w, myS.h, '#880000', 1, 0, '#FFFFCC', myNextId()].join('~'));
+  else myItems.push(['R', myP.bx, myP.by, '', '', myS.w, myS.h, '#880000', 1, 0, '#FFFFCC', myNextId(), 0, ''].join('~'));
   myItems.push(myTextRec('P', myP.bx, myP.by - 4, myC.label, 'start'));
   myItems.push(myTextRec('N', myP.bx, myP.by - 16, myC.value || myC.name, 'start'));
   myC.pins.forEach(function(myPin, myI) {
@@ -1388,8 +1427,8 @@ function myPartRec(myP) {
     var myNameX = myS.small ? (myD.onLeft ? myD.x + 2 : myD.x - 2) : (myD.onLeft ? myP.bx + 5 : myP.bx + myS.w - 5);
     var myNameY = myS.small ? myD.y + 11 : myD.y + 3;
     var myNumX = myD.onLeft ? myD.x + 2 : myD.x - 2;
-    // P~show~electric~number~x~y~rotation~id ^^ dot ^^ line ^^ name ^^ number ^^ (no inverter circle) ^^ (no clock)
-    myItems.push(['P', 'show', 0, myI + 1, myD.x, myD.y, myD.onLeft ? 180 : 0, myNextId()].join('~') +
+    // P~show~electric~number~x~y~rotation~id~locked ^^ dot ^^ line ^^ name ^^ number ^^ (no inverter circle) ^^ (no clock)
+    myItems.push(['P', 'show', 0, myI + 1, myD.x, myD.y, myD.onLeft ? 180 : 0, myNextId(), 0].join('~') +
       '^^' + myD.x + '~' + myD.y +
       '^^M ' + myD.x + ' ' + myD.y + ' h ' + (myD.onLeft ? myPinLen : -myPinLen) + '~#880000' +
       '^^' + [myNameShown, myNameX, myNameY, 0, myClean(myPin.name), myAnchor, '', '9pt'].join('~') +
@@ -1398,7 +1437,144 @@ function myPartRec(myP) {
   return myItems.join('#@$');
 }
 
-// returns {text, warnings, parts, nets}
+// ---------- wires between pins ----------
+// Every wire is checked, so it can never touch a wire of another net. Where no clean path exists
+// the two pins get a short wire and a net label instead (same label name = same net).
+function myBoxOf(myP) {
+  return {x1:myP.bx - myPinLen, x2:myP.bx + myP.size.w + myPinLen, y1:myP.by - 22, y2:myP.by + myP.size.h};
+}
+
+function mySegOf(myX1, myY1, myX2, myY2, myNet) {
+  return {x1:Math.min(myX1, myX2), y1:Math.min(myY1, myY2), x2:Math.max(myX1, myX2), y2:Math.max(myY1, myY2), net:myNet};
+}
+
+// 0 = apart, 1 = clean crossing, 2 = touching or overlapping (that would join two nets)
+function mySegRel(myS, myT) {
+  var mySH = myS.y1 === myS.y2, myTH = myT.y1 === myT.y2;
+  if (mySH && myTH) return myS.y1 === myT.y1 && myS.x1 <= myT.x2 && myT.x1 <= myS.x2 ? 2 : 0;
+  if (!mySH && !myTH) return myS.x1 === myT.x1 && myS.y1 <= myT.y2 && myT.y1 <= myS.y2 ? 2 : 0;
+  var myH = mySH ? myS : myT, myV = mySH ? myT : myS;
+  if (myV.x1 < myH.x1 || myV.x1 > myH.x2 || myH.y1 < myV.y1 || myH.y1 > myV.y2) return 0;
+  if (myV.x1 === myH.x1 || myV.x1 === myH.x2 || myH.y1 === myV.y1 || myH.y1 === myV.y2) return 2;
+  return 1;
+}
+
+function mySegInBox(myS, myB) {
+  return myS.x1 <= myB.x2 && myS.x2 >= myB.x1 && myS.y1 <= myB.y2 && myS.y2 >= myB.y1;
+}
+
+// returns -1 if the path is not allowed, otherwise a cost (short, few bends, few crossings)
+function myPathCost(myPts, myNet, myAcc, myBoxes) {
+  var myCost = 0, myCross = 0, myLast = myPts.length - 2;
+  for (var myI = 0; myI <= myLast; myI++) {
+    var myA = myPts[myI], myB = myPts[myI + 1];
+    var myLen = Math.abs(myA.x - myB.x) + Math.abs(myA.y - myB.y);
+    if (myLen === 0 || (myA.x !== myB.x && myA.y !== myB.y)) return -1;
+    myCost += myLen;
+    var myDx = Math.sign(myB.x - myA.x), myDy = Math.sign(myB.y - myA.y);
+    var myX1 = myA.x + (myI === 0 ? myDx : 0), myY1 = myA.y + (myI === 0 ? myDy : 0);
+    var myX2 = myB.x - (myI === myLast ? myDx : 0), myY2 = myB.y - (myI === myLast ? myDy : 0);
+    var myTrim = mySegOf(myX1, myY1, myX2, myY2, myNet);
+    for (var myK = 0; myK < myBoxes.length; myK++) if (mySegInBox(myTrim, myBoxes[myK])) return -1;
+    var myReal = mySegOf(myA.x, myA.y, myB.x, myB.y, myNet);
+    for (var myM = 0; myM < myAcc.length; myM++) {
+      if (myAcc[myM].net === myNet) continue;
+      var myRel = mySegRel(myReal, myAcc[myM]);
+      if (myRel === 2) return -1;
+      if (myRel === 1) myCross++;
+    }
+  }
+  return myCost + 20 * (myPts.length - 2) + 60 * myCross;
+}
+
+function myRouteCandidates(myA, myB, myBnd) {
+  var myOut = [], myM = myStubLen, myX, myY;
+  if (myA.y === myB.y && (myB.x - myA.x) * myA.dir >= 2 * myM && (myA.x - myB.x) * myB.dir >= 2 * myM) {
+    myOut.push([{x:myA.x, y:myA.y}, {x:Math.round((myA.x + myB.x) / 20) * 10, y:myA.y}, {x:myB.x, y:myB.y}]);
+  }
+  if (myA.y !== myB.y) {
+    for (myX = Math.min(myA.x, myB.x) - 120; myX <= Math.max(myA.x, myB.x) + 120; myX += 10) {
+      if ((myX - myA.x) * myA.dir >= myM && (myX - myB.x) * myB.dir >= myM) myOut.push([{x:myA.x, y:myA.y}, {x:myX, y:myA.y}, {x:myX, y:myB.y}, {x:myB.x, y:myB.y}]);
+    }
+  }
+  var myLanes = [myBnd.minY - 30, myBnd.maxY + 30];
+  for (myY = Math.min(myA.y, myB.y) - 100; myY <= Math.max(myA.y, myB.y) + 100; myY += 10) myLanes.push(myY);
+  for (var myI = 2; myI <= 8; myI++) {
+    for (var myJ = 2; myJ <= 8; myJ++) {
+      var myXa = myA.x + myA.dir * myI * 10, myXb = myB.x + myB.dir * myJ * 10;
+      if (myXa === myXb) continue;
+      myLanes.forEach(function(myLane) {
+        myOut.push([{x:myA.x, y:myA.y}, {x:myXa, y:myA.y}, {x:myXa, y:myLane}, {x:myXb, y:myLane}, {x:myXb, y:myB.y}, {x:myB.x, y:myB.y}]);
+      });
+    }
+  }
+  return myOut;
+}
+
+// removes points that sit in the middle of a straight run
+function myCleanPath(myPts) {
+  var myOut = [];
+  myPts.forEach(function(myP) {
+    var myN = myOut.length;
+    if (myN >= 2 && ((myOut[myN - 2].x === myOut[myN - 1].x && myOut[myN - 1].x === myP.x) || (myOut[myN - 2].y === myOut[myN - 1].y && myOut[myN - 1].y === myP.y))) myOut.pop();
+    myOut.push(myP);
+  });
+  return myOut;
+}
+
+// myNetPins: {netName: [{p:part, i:pinIndex}]}. Returns {wires, labelPins, links, wired}
+function myRouteAll(myParts, myNetPins, myBnd) {
+  var myBoxes = myParts.map(myBoxOf), myAcc = [], myDots = {}, myPairs = [], myWires = [], myLabelPins = {}, myNetOrder = Object.keys(myNetPins);
+  myNetOrder.forEach(function(myNet) {
+    myNetPins[myNet].forEach(function(myR) {
+      var myD = myPinDot(myR.p, myR.i), myDir = myD.onLeft ? -1 : 1;
+      myDots[myR.p.c.id + ':' + myR.i] = {x:myD.x, y:myD.y, dir:myDir, net:myNet, part:myR.p, i:myR.i};
+      myAcc.push(mySegOf(myD.x, myD.y, myD.x + myDir * myStubLen, myD.y, myNet));
+    });
+    for (var myJ = 1; myJ < myNetPins[myNet].length; myJ++) {
+      var myF = myNetPins[myNet][0], myT = myNetPins[myNet][myJ];
+      myPairs.push({net:myNet, a:myDots[myF.p.c.id + ':' + myF.i], b:myDots[myT.p.c.id + ':' + myT.i]});
+    }
+  });
+  myPairs.sort(function(myX, myY) {
+    return (Math.abs(myX.a.x - myX.b.x) + Math.abs(myX.a.y - myX.b.y)) - (Math.abs(myY.a.x - myY.b.x) + Math.abs(myY.a.y - myY.b.y));
+  });
+  var myWired = 0;
+  myPairs.forEach(function(myPair) {
+    var myBest = null, myBestCost = -1;
+    myRouteCandidates(myPair.a, myPair.b, myBnd).forEach(function(myPts) {
+      var myCost = myPathCost(myPts, myPair.net, myAcc, myBoxes);
+      if (myCost >= 0 && (myBestCost < 0 || myCost < myBestCost)) { myBest = myPts; myBestCost = myCost; }
+    });
+    if (!myBest) {
+      myLabelPins[myPair.a.part.c.id + ':' + myPair.a.i] = myPair.a;
+      myLabelPins[myPair.b.part.c.id + ':' + myPair.b.i] = myPair.b;
+      return;
+    }
+    myBest = myCleanPath(myBest);
+    for (var myI = 0; myI < myBest.length - 1; myI++) myAcc.push(mySegOf(myBest[myI].x, myBest[myI].y, myBest[myI + 1].x, myBest[myI + 1].y, myPair.net));
+    myWires.push({net:myPair.net, pts:myBest});
+    myWired++;
+  });
+  return {wires:myWires, labelPins:Object.keys(myLabelPins).map(function(myK) { return myLabelPins[myK]; }, myLabelPins), links:myPairs.length, wired:myWired};
+}
+
+// {netName: [{p, i}]} from the connections, one entry per pin, using the merged net names
+function myNetPinList(myParts) {
+  var myList = {};
+  myBoard.connections.forEach(function(myK) {
+    var myName = myNetOf(myK);
+    ['from', 'to'].forEach(function(mySide) {
+      var myP = myParts.find(function(myX) { return myX.c.id === myK[mySide]; }), myIdx = myK[mySide + 'Pin'];
+      if (!myP || myIdx == null || !myP.c.pins[myIdx]) return;
+      myList[myName] = myList[myName] || [];
+      if (!myList[myName].some(function(myR) { return myR.p === myP && myR.i === myIdx; })) myList[myName].push({p:myP, i:myIdx});
+    });
+  });
+  return myList;
+}
+
+// returns {text, warnings, parts, nets, links, wired, verified, typed, missing}
 function myBuildSchematic() {
   mySyncBoard();
   mySchemId = 0;
@@ -1407,15 +1583,14 @@ function myBuildSchematic() {
   var myParts = myBoard.components.filter(function(myC) { return myC.pins.length > 0; }).map(function(myC) {
     return {c:myC, size:mySymbolSize(myC, myNets), bx:0, by:0};
   });
-  var myNoFoot = [];
-  myParts.forEach(function(myP) {
-    if (myP.c.isBoard) return;
-    if (!myP.c.package) myNoFoot.push(myP.c.label);
-    if (myP.c.check) myWarn.push(myP.c.label + ': ' + myP.c.check);
-  });
-  if (myNoFoot.length) myWarn.push('No footprint yet for ' + myNoFoot.join(', ') + '. EasyEDA asks for one when you convert to PCB. Use Real part above, or assign it in EasyEDA.');
   var myNormal = myParts.filter(function(myP) { return !myP.c.isBoard; });
   var myBrd = myParts.filter(function(myP) { return myP.c.isBoard; })[0];
+  var myVerified = [], myTyped = [], myMissing = [];
+  myNormal.forEach(function(myP) {
+    var myState = myFpState(myP.c);
+    (myState === 'verified' ? myVerified : myState === 'typed' ? myTyped : myMissing).push(myP.c);
+    if (myP.c.check) myWarn.push(myP.c.label + ': ' + myP.c.check);
+  });
   if (!myPlaceSymbols(myNormal)) myWarn.push('The parts are too close together to copy the board layout, so they were placed in rows.');
   if (myBrd) myPlaceBoardSymbol(myBrd, myNormal);
 
@@ -1434,17 +1609,25 @@ function myBuildSchematic() {
   myShapes.push(myTextRec('L', myMinX, myMinY - 40, 'Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)', 'start'));
   myParts.forEach(function(myP) { myShapes.push(myPartRec(myP)); });
 
-  // a short wire and a net label on every connected pin
-  myParts.forEach(function(myP) {
-    myP.c.pins.forEach(function(myPin, myI) {
-      var myList = myNets[myP.c.id + ':' + myI];
-      if (!myList) return;
-      var myD = myPinDot(myP, myI);
-      var myEnd = myD.onLeft ? myD.x - myStubLen : myD.x + myStubLen;
-      myShapes.push(['W', myD.x + ' ' + myD.y + ' ' + myEnd + ' ' + myD.y, '#008800', 1, 0, 'none', myNextId()].join('~'));
-      // N~x~y~rotation~color~name~id~anchor~textX~textY~font~size
-      myShapes.push(['N', myEnd, myD.y, myD.onLeft ? 180 : 0, '#0000FF', myList[0], myNextId(), myD.onLeft ? 'end' : 'start', myD.onLeft ? myEnd - 2 : myEnd + 2, myD.y, 'Arial', '9pt'].join('~'));
-    });
+  // wires between pins, net labels where no clean wire fits
+  var myRoute = myRouteAll(myParts, myNetPinList(myParts), {minY:myMinY, maxY:myMaxY});
+  var myLabelled = {};
+  myRoute.wires.forEach(function(myW) {
+    myShapes.push(['W', myW.pts.map(function(myPt) { return myPt.x + ' ' + myPt.y; }).join(' '), '#008800', 1, 0, 'none', myNextId(), 0].join('~'));
+    if (!myLabelled[myW.net]) {
+      myLabelled[myW.net] = true;
+      var myV = myW.pts[1], myBestRun = -1;
+      for (var myK = 1; myK < myW.pts.length - 1; myK++) {
+        var myRun = Math.abs(myW.pts[myK + 1].x - myW.pts[myK].x) + Math.abs(myW.pts[myK + 1].y - myW.pts[myK].y);
+        if (myRun > myBestRun) { myBestRun = myRun; myV = myW.pts[myK]; }
+      }
+      myShapes.push(['N', myV.x, myV.y, 0, '#0000FF', myW.net, myNextId(), 'start', myV.x + 2, myV.y - 3, 'Arial', '9pt', 0].join('~'));
+    }
+  });
+  myRoute.labelPins.forEach(function(myDot) {
+    var myEnd = myDot.x + myDot.dir * myStubLen;
+    myShapes.push(['W', myDot.x + ' ' + myDot.y + ' ' + myEnd + ' ' + myDot.y, '#008800', 1, 0, 'none', myNextId(), 0].join('~'));
+    myShapes.push(['N', myEnd, myDot.y, myDot.dir < 0 ? 180 : 0, '#0000FF', myDot.net, myNextId(), myDot.dir < 0 ? 'end' : 'start', myEnd + myDot.dir * 2, myDot.y, 'Arial', '9pt', 0].join('~'));
   });
 
   // requirements and silkscreen text become plain text lines under the drawing
@@ -1456,7 +1639,7 @@ function myBuildSchematic() {
   var myCw = Math.max(1200, Math.ceil((myMaxX + 200) / 100) * 100);
   var myCh = Math.max(1200, Math.ceil((myMaxY + 100 + myLines.length * 16 + 100) / 100) * 100);
   var myDoc = {
-    head:{docType:'1', editorVersion:'6.5.5', newgId:true, c_para:{'Prefix Start':'1'}, hasIdFlag:true, x:'0', y:'0'},
+    head:{docType:'1', editorVersion:'6.5.5', newgId:true, c_para:{'Prefix Start':'1'}, hasIdFlag:true, x:'0', y:'0', c_spiceCmd:null},
     canvas:'CA~' + myCw + '~' + myCh + '~#FFFFFF~yes~#CCCCCC~10~' + myCw + '~' + myCh + '~line~10~pixel~5~0~0',
     shape:myShapes,
     BBox:{x:myMinX, y:myMinY - 40, width:myMaxX - myMinX, height:myMaxY - myMinY + 40 + myLines.length * 16},
@@ -1464,18 +1647,206 @@ function myBuildSchematic() {
   };
   var myNames = {};
   Object.keys(myNets).forEach(function(myKey) { myNets[myKey].forEach(function(myName) { myNames[myName] = true; }); });
-  return {text:JSON.stringify(myDoc, null, 2), warnings:myWarn, parts:myParts.length, nets:Object.keys(myNames).length};
+  return {text:JSON.stringify(myDoc, null, 2), warnings:myWarn, parts:myParts.length, nets:Object.keys(myNames).length,
+    links:myRoute.links, wired:myRoute.wired, verified:myVerified, typed:myTyped, missing:myMissing};
+}
+
+function myFpLine(myList) {
+  var myBy = {};
+  myList.forEach(function(myC) { myBy[myC.package] = (myBy[myC.package] ? myBy[myC.package] + ', ' : '') + myC.label; });
+  return Object.keys(myBy).map(function(myK) { return myBy[myK] + ' (' + myK + ')'; }).join('; ');
 }
 
 function myExportEasyEda() {
   var myOut = myBuildSchematic();
   myDownload('easyeda-schematic.json', myOut.text, 'application/json');
   myMsg('Exported an EasyEDA schematic: ' + myOut.parts + ' parts, ' + myOut.nets + ' nets.\n' +
-    'In EasyEDA Standard use File > Open > EasyEDA Source.\n' +
-    'Connections are net labels: the same name means the same net. No PCB is exported.\n' +
-    'Then Design > Convert Schematic to PCB. Parts with a footprint come across by themselves.' +
-    (myOut.warnings.length ? '\nWarnings:\n' + myOut.warnings.join('\n') : ''));
+    'Connections: ' + myOut.wired + ' of ' + myOut.links + ' drawn as wires, the rest as net labels (same label name = same net).\n\n' +
+    'FOOTPRINTS\n' +
+    'Verified (real EasyEDA footprint name and UUID): ' + (myOut.verified.length ? myFpLine(myOut.verified) : 'none') + '\n' +
+    'Typed by you (name only, EasyEDA looks it up by name, not verified here): ' + (myOut.typed.length ? myFpLine(myOut.typed) : 'none') + '\n' +
+    'Still need a footprint: ' + (myOut.missing.length ? myOut.missing.map(function(myC) { return myC.label; }).join(', ') : 'none') + '\n\n' +
+    'In EasyEDA Standard: File > Open > EasyEDA Source, then Design > Convert Schematic to PCB.\n' +
+    'Parts that still need a footprint are listed there: click the part, then choose a footprint in the Footprint Manager.\n' +
+    'Or press Get footprints here first to fetch real footprints for parts with an LCSC number.\n' +
+    'Check that each symbol pin number matches the footprint pad number, especially for LEDs, diodes and batteries.\n' +
+    'A successful export does not prove the PCB conversion will work. Test it in EasyEDA.' +
+    (myOut.warnings.length ? '\n\nWarnings:\n' + myOut.warnings.join('\n') : ''));
 }
+
+// ---------- real footprint ids from EasyEDA ----------
+// EasyEDA's API answer for an LCSC part holds the real footprint name and UUID (packageDetail)
+// and the symbol with its pin numbers. The footprint has the pad numbers.
+function myEdaSplit(myText) {
+  var myOut = [], myDepth = 0, myStart = -1, myInStr = false, myBack = false;
+  for (var myI = 0; myI < myText.length; myI++) {
+    var myCh = myText[myI];
+    if (myInStr) {
+      if (myBack) myBack = false;
+      else if (myCh === '\\') myBack = true;
+      else if (myCh === '"') myInStr = false;
+      continue;
+    }
+    if (myCh === '"') myInStr = true;
+    else if (myCh === '{') { if (myDepth === 0) myStart = myI; myDepth++; }
+    else if (myCh === '}') {
+      myDepth--;
+      if (myDepth === 0 && myStart >= 0) { myOut.push(myText.substring(myStart, myI + 1)); myStart = -1; }
+    }
+  }
+  return myOut;
+}
+
+function myEdaDoc(myValue) {
+  return typeof myValue === 'string' ? JSON.parse(myValue) : (myValue || {});
+}
+
+function myEdaInfo(myData) {
+  var myR = myData.result || myData;
+  var myPd = myR.packageDetail || {};
+  var mySym = myEdaDoc(myR.dataStr), myFp = myEdaDoc(myPd.dataStr);
+  var myHead = mySym.head || {}, myPara = myHead.c_para || {};
+  var myInfo = {lcsc:String(myPara['Supplier Part'] || (myR.szlcsc && myR.szlcsc.number) || (myR.lcsc && myR.lcsc.number) || '').toUpperCase(),
+    title:myPd.title || myPara.package || '', puuid:myPd.uuid || myHead.puuid || '', suuid:myR.uuid || myHead.uuid || '', symPins:[], pads:[]};
+  (mySym.shape || []).forEach(function(myS) {
+    if (myS.indexOf('P~') !== 0) return;
+    var myPc = myS.split('^^'), myM = myPc[0].split('~'), myNumF = (myPc[4] || '').split('~');
+    myInfo.symPins.push({num:myNumF[4] ? myNumF[4] : myM[3], name:(myPc[3] || '').split('~')[4] || ''});
+  });
+  (myFp.shape || []).forEach(function(myS) {
+    if (myS.indexOf('PAD~') === 0) myInfo.pads.push(myS.split('~')[8]);
+  });
+  return myInfo;
+}
+
+function myNumSort(myA, myB) {
+  return String(myA).localeCompare(String(myB), undefined, {numeric:true});
+}
+
+function myApplyEdaInfo(myInfo) {
+  if (!myInfo.lcsc || !myInfo.title || !myInfo.puuid) return ['Skipped data that has no LCSC number, footprint name and footprint UUID.'];
+  var myLines = [], myHit = 0;
+  var mySymNums = myInfo.symPins.map(function(myP) { return myP.num; }).sort(myNumSort), myPads = myInfo.pads.slice().sort(myNumSort);
+  var myMatch = mySymNums.join(',') === myPads.join(',');
+  myBoard.components.forEach(function(myC) {
+    if (String(myC.lcsc || '').toUpperCase() !== myInfo.lcsc) return;
+    myHit++;
+    myC.package = myInfo.title;
+    myC.puuid = myInfo.puuid;
+    myC.suuid = myInfo.suuid;
+    myC.fpVerified = true;
+    myC.fpHint = '';
+    myC.pads = myPads;
+    var myText = myC.label + ' (' + myInfo.lcsc + '): footprint ' + myInfo.title + ' set from EasyEDA data.';
+    myText += myMatch ? ' Symbol pins ' + mySymNums.join(',') + ' match footprint pads.' : ' WARNING: symbol pins (' + mySymNums.join(',') + ') differ from footprint pads (' + myPads.join(',') + '), check in EasyEDA.';
+    // use EasyEDA's pin names when they are the same names in another order, and keep every connection on the same pin
+    var mySymSorted = myInfo.symPins.slice().sort(function(myA, myB) { return myNumSort(myA.num, myB.num); });
+    if (mySymSorted.length === myC.pins.length) {
+      var myNew = mySymSorted.map(function(myS) {
+        return myC.pins.findIndex(function(myP) { return myP.name.toLowerCase() === myS.name.toLowerCase(); });
+      });
+      var myPerm = myNew.every(function(myV) { return myV >= 0; }) && myNew.filter(function(myV, myI) { return myNew.indexOf(myV) === myI; }).length === myNew.length;
+      if (myPerm && myNew.some(function(myV, myI) { return myV !== myI; })) {
+        var myOldPins = myC.pins;
+        myC.pins = myMakePins(myNew.map(function(myV) { return {name:myOldPins[myV].name, tht:myOldPins[myV].tht}; }));
+        myBoard.connections.forEach(function(myK) {
+          if (myK.from === myC.id && myK.fromPin != null) myK.fromPin = myNew.indexOf(myK.fromPin);
+          if (myK.to === myC.id && myK.toPin != null) myK.toPin = myNew.indexOf(myK.toPin);
+        });
+        myText += ' Pins reordered to EasyEDA numbering (connections kept on the same named pins).';
+      } else if (!myPerm) {
+        myText += ' EasyEDA pin names (' + mySymSorted.map(function(myS) { return myS.name; }).join(',') + ') differ from this page (' + myC.pins.map(function(myP) { return myP.name; }).join(',') + '). Pin NUMBERS decide which pad is used, so check that each pin has the function you expect (polarity for LEDs, diodes and batteries).';
+      }
+    } else {
+      myText += ' WARNING: EasyEDA symbol has ' + mySymSorted.length + ' pins, this part has ' + myC.pins.length + '.';
+    }
+    myLines.push(myText);
+  });
+  if (!myHit) myLines.push(myInfo.lcsc + ': no part on the board uses this LCSC number.');
+  return myLines;
+}
+
+async function myGetFootprints() {
+  var myCodes = [];
+  myBoard.components.forEach(function(myC) {
+    var myCode = String(myC.lcsc || '').toUpperCase();
+    if (myCode && !myC.fpVerified && myCodes.indexOf(myCode) < 0) myCodes.push(myCode);
+  });
+  if (!myCodes.length) { myMsg('Nothing to fetch: every part with an LCSC number already has a verified footprint (or no part has an LCSC number).'); return; }
+  myMsg('Asking easyeda.com for ' + myCodes.length + ' part(s) ...');
+  var myLines = [], myFailed = [];
+  for (var myI = 0; myI < myCodes.length; myI++) {
+    try {
+      var myRes = await fetch('https://easyeda.com/api/products/' + myCodes[myI] + '/components?version=6.4.19.5');
+      if (!myRes.ok) throw new Error('HTTP ' + myRes.status);
+      var myData = await myRes.json();
+      if (myData.success === false) throw new Error('part not found');
+      myLines = myLines.concat(myApplyEdaInfo(myEdaInfo(myData)));
+    } catch (myErr) {
+      myFailed.push(myCodes[myI]);
+    }
+  }
+  myRefresh();
+  myMsg((myLines.length ? myLines.join('\n') : 'No footprint data received.') +
+    (myFailed.length ? '\n\nCould not read EasyEDA data for: ' + myFailed.join(', ') + '.\nThe browser may block this request from this page. Manual way: open each link in a new tab, select all, copy, paste into the EasyEDA part data box and press Apply pasted data:\n' +
+      myFailed.map(function(myCode) { return 'https://easyeda.com/api/products/' + myCode + '/components'; }).join('\n') : '') +
+    (myLines.length ? '\n\nExport the schematic again to write these footprints.' : ''));
+}
+
+function myApplyPasted() {
+  var myBlocks = myEdaSplit(document.getElementById('myEdaText').value);
+  if (!myBlocks.length) { myMsg('Paste the text of https://easyeda.com/api/products/C17902/components (use your own LCSC number) into the box first.'); return; }
+  var myLines = [];
+  myBlocks.forEach(function(myText) {
+    try { myLines = myLines.concat(myApplyEdaInfo(myEdaInfo(JSON.parse(myText)))); }
+    catch (myErr) { myLines.push('Could not read one pasted block: ' + myErr.message); }
+  });
+  myRefresh();
+  myMsg(myLines.join('\n') + '\n\nExport the schematic again to write these footprints.');
+}
+
+// ---------- structure checks (this page only, not EasyEDA) ----------
+// Checks a schematic against the field layout in EasyEDA's format documentation. Returns a list of problems.
+function myValidateSchematic(myDoc) {
+  var myBad = [], myIds = {};
+  if (!myDoc.head || String(myDoc.head.docType) !== '1') myBad.push('head.docType is not "1"');
+  if (!Array.isArray(myDoc.shape)) return myBad.concat('shape is not a list');
+  myDoc.shape.forEach(function(myS) {
+    (myS.match(/\bgge\d+\b/g) || []).forEach(function(myId) {
+      if (myIds[myId]) myBad.push('duplicate id ' + myId);
+      myIds[myId] = true;
+    });
+    var myType = myS.split('~')[0];
+    if (myType === 'W' && myS.split('~').length < 7) myBad.push('W record has too few fields');
+    if (myType === 'N' && myS.split('~').length < 12) myBad.push('N (net label) record has too few fields');
+    if (myType !== 'LIB') return;
+    var myParts = myS.split('#@$'), myH = myParts[0].split('~'), myTag = myH[3] ? myH[3].split('`')[0] + '..' : 'LIB';
+    if (myH.length !== 13) myBad.push('LIB header has ' + myH.length + ' fields, EasyEDA documents 13');
+    var myAttr = (myH[3] || '').split('`'), myPkg = '';
+    for (var myI = 0; myI + 1 < myAttr.length; myI += 2) if (myAttr[myI] === 'package') myPkg = myAttr[myI + 1];
+    if (myAttr[0] === 'package' && !myAttr[1]) myBad.push('LIB has an empty package value');
+    if (myH[7] && !/^[0-9a-f]{32}$/.test(myH[7])) myBad.push('footprint puuid is not a 32 character id: ' + myH[7]);
+    if (myH[8] && !/^[0-9a-f]{32}$/.test(myH[8])) myBad.push('symbol uuid is not a 32 character id: ' + myH[8]);
+    if (myH[7] && !myPkg) myBad.push('LIB has a puuid but no package name');
+    if (myH[11] !== 'yes' && myH[11] !== 'no') myBad.push('convert_to_pcb field is not yes or no');
+    var myNums = [];
+    myParts.forEach(function(myItem) {
+      var myF = myItem.split('~');
+      if (myF[0] === 'T' && myF.length < 17) myBad.push('text record has too few fields');
+      if (myF[0] !== 'P') return;
+      var myPc = myItem.split('^^');
+      if (myPc.length !== 7) myBad.push('pin record has ' + myPc.length + ' parts, expected 7');
+      if (myPc[0].split('~').length < 8) myBad.push('pin header has too few fields');
+      myNums.push(myF[3]);
+    });
+    var myWanted = myNums.map(function(myV, myI) { return String(myI + 1); }).join(',');
+    if (myNums.length && myNums.slice().sort(myNumSort).join(',') !== myWanted) myBad.push('pin numbers are not 1..' + myNums.length + ' (' + myNums.join(',') + ')');
+  });
+  return myBad;
+}
+
+// a LIB record copied (shortened) from EasyEDA's own format documentation, as a check of the checker
+var myDocSample = 'LIB~0~0~package`R0201`nameAlias`Value(Ω)`BOM_Supplier Part``BOM_Supplier``Contributor`LCEDA_Lib`spicePre`R`spiceSymbolName`R_0201_US`BOM_Manufacturer Part``~~0~gge3fb2f834261e887c~b600ab0518154c0c9d2ed5ca96244c69~36be002046ee442daec3a30b0f22c9fe~0~~yes~yes#@$T~N~-5.96875~-8~0~#000080~Arial~~~~~comment~1k~1~start~gge167~0~#@$T~P~-5.96875~-14~0~#000080~Arial~~~~~comment~R?~1~start~gge169~0~#@$P~show~0~2~20~0~0~gge174~0^^20~0^^M 20 0 h -5~#800^^0~11~0~0~2~end~~~#800^^0~19~-4~0~2~start~~~#800^^0~18~0^^0~M 15 -3 L 12 0 L 15 3#@$P~show~0~1~-20~0~180~gge185~0^^-20~0^^M -20 0 h 5~#800^^0~-11~0~0~1~start~~~#800^^0~-19~-4~0~1~end~~~#800^^0~-18~0^^0~M -15 3 L -12 0 L -15 -3';
 
 // ---------- BOM ----------
 function myBomRows() {
@@ -1645,7 +2016,7 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
     var myPos = String(myAttrs['Board Position (mm)'] || '').match(/x=(-?[\d.]+) y=(-?[\d.]+) rot=(-?[\d.]+)/);
     var myHasConcept = !!myAttrs['Concept Name'];
     return {ref:myRef || ('U' + (myIndex + 1)), name:myHasConcept ? myAttrs['Concept Name'] : (myName || myAttrs.package || 'Part'), value:myHasConcept ? myName : '',
-      attrs:myAttrs, pos:myPos ? {x:+myPos[1], y:+myPos[2], rot:+myPos[3]} : null, pins:myPinNames,
+      attrs:myAttrs, puuid:myHead[7] || '', suuid:myHead[8] || '', pos:myPos ? {x:+myPos[1], y:+myPos[2], rot:+myPos[3]} : null, pins:myPinNames,
       cx:(myMinX + myMaxX) / 2, cy:(myMinY + myMaxY) / 2, w:Math.max((myMaxX - myMinX) * myUnit, 6), h:Math.max((myMaxY - myMinY) * myUnit, 4)};
   });
 
@@ -1655,10 +2026,12 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
   myParts.forEach(function(myP) {
     var myComp = {id:myB.nextId++, label:myP.ref, name:myP.name, w:myP.w, h:myP.h, x:(myP.cx - myMinCx) * myUnit + 20, y:(myP.cy - myMinCy) * myUnit + 15,
       rot:0, notes:myP.attrs.Notes || '', voltage:myP.attrs.Voltage || '', protocol:myP.attrs.Protocol || '', pins:myMakePins(myP.pins.length ? myP.pins : 2),
-      package:myP.attrs.package || '', lcsc:myP.attrs['Supplier Part'] || '', mpn:myP.attrs['Manufacturer Part'] || '', mfr:myP.attrs.Manufacturer || '', value:myP.value};
+      package:myP.attrs.package || '', puuid:myP.puuid, suuid:myP.suuid, fpVerified:!!(myP.puuid && myP.attrs.package),
+      lcsc:myP.attrs['Supplier Part'] || myP.attrs['BOM_Supplier Part'] || '', mpn:myP.attrs['Manufacturer Part'] || myP.attrs['BOM_Manufacturer Part'] || '',
+      mfr:myP.attrs.Manufacturer || myP.attrs['BOM_Manufacturer'] || '', value:myP.value};
     if (myP.pos) { myComp.x = myP.pos.x; myComp.y = myP.pos.y; myComp.rot = myP.pos.rot; }
     var myItem = myCatalogFind(myComp.lcsc);
-    if (myItem) { myComp.kind = myItem.type; myComp.part = myItem.lcsc; myComp.tier = myItem.tier; myComp.check = (myPartTypes[myItem.type] || {}).check || ''; }
+    if (myItem) { myComp.kind = myItem.type; myComp.part = myItem.lcsc; myComp.tier = myItem.tier; myComp.check = (myPartTypes[myItem.type] || {}).check || ''; myComp.fpHint = myItem.hint || (myPartTypes[myItem.type] || {}).hint || ''; myComp.pads = (myPartTypes[myItem.type] || {}).pads || []; }
     myMaxX = Math.max(myMaxX, myComp.x + myComp.w / 2);
     myMaxY = Math.max(myMaxY, myComp.y + myComp.h / 2);
     myB.components.push(myComp);
@@ -1700,15 +2073,16 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
   });
   var myNetNo = 0;
   Object.keys(myNets).forEach(function(myKey) {
-    var myList = myNets[myKey], myFirst = myList[0], myDone = {};
-    var myOthers = myList.filter(function(myPin) { return myPin.comp !== myFirst.comp; });
-    if (!myOthers.length) return;
+    var myList = myNets[myKey], myFirst = myList[0];
+    var myPartner = myList.find(function(myPin) { return myPin.comp !== myFirst.comp; });
+    if (!myPartner) return;
     myNetNo++;
-    myOthers.forEach(function(myPin) {
-      if (myDone[myPin.comp]) return;
-      myDone[myPin.comp] = true;
-      myB.connections.push({id:myB.nextId++, from:myMadeComps[myFirst.comp].id, to:myMadeComps[myPin.comp].id, type:'Other', signal:myNetNames[myKey] || 'NET' + myNetNo, fromPin:myFirst.idx, toPin:myPin.idx,
-        notes:myParts[myFirst.comp].ref + ' pin ' + myFirst.num + ' to ' + myParts[myPin.comp].ref + ' pin ' + myPin.num});
+    // every pin of the net gets a connection. A pin on the same part as the first pin is joined to a pin of another part.
+    myList.forEach(function(myPin) {
+      if (myPin === myFirst) return;
+      var myHub = myPin.comp !== myFirst.comp ? myFirst : myPartner;
+      myB.connections.push({id:myB.nextId++, from:myMadeComps[myHub.comp].id, to:myMadeComps[myPin.comp].id, type:'Other', signal:myNetNames[myKey] || 'NET' + myNetNo, fromPin:myHub.idx, toPin:myPin.idx,
+        notes:myParts[myHub.comp].ref + ' pin ' + myHub.num + ' to ' + myParts[myPin.comp].ref + ' pin ' + myPin.num});
     });
   });
   myB.stats = myStats;
@@ -1852,12 +2226,26 @@ function myRoundTrip() {
     myCheck('project connections', myBoard.connections.length, myP.connections.length);
 
     // test 2: the exported schematic must come back with the same parts, pin names and nets
-    var myS = myParse(myBuildSchematic().text);
+    var myBuilt = myBuildSchematic();
+    var myS = myParse(myBuilt.text);
+    // structure checks against the EasyEDA format documentation, also run on a LIB copied from that documentation
+    myValidateSchematic(JSON.parse(myBuilt.text)).forEach(function(myProblem) { myDiff.push('structure: ' + myProblem); });
+    myValidateSchematic({head:{docType:'1'}, shape:[myDocSample]}).forEach(function(myProblem) { myDiff.push('checker disagrees with EasyEDA sample: ' + myProblem); });
+    // no footprint name may be written unless it is verified or typed, and verified parts need pads that match the pins
+    myBoard.components.forEach(function(myC) {
+      if (myC.package && myC.fpVerified && !myC.puuid) myDiff.push(myC.label + ' is verified but has no footprint UUID');
+      if (myC.fpVerified && myC.pads && myC.pads.length && myC.pads.length !== myC.pins.length) myDiff.push(myC.label + ' has ' + myC.pins.length + ' pins but its footprint has ' + myC.pads.length + ' pads');
+    });
+    myCatalog.forEach(function(myItem) {
+      var myT = myPartTypes[myItem.type];
+      if (myT.package && !(myT.verified && myT.puuid)) myDiff.push('catalog ' + myItem.lcsc + ' carries an unverified footprint name');
+    });
     myBoard.components.filter(function(myC) { return !myC.isBoard && myC.pins.length > 0; }).forEach(function(myC) {
       var myD = myS.components.find(function(myX) { return myX.label === myC.label; });
       if (!myD) { myDiff.push('schematic is missing part ' + myC.label); return; }
       myCheck(myC.label + ' pin count', myC.pins.length, myD.pins.length);
       myCheck(myC.label + ' footprint', myC.package || '', myD.package || '');
+      myCheck(myC.label + ' footprint uuid', myC.fpVerified ? myC.puuid : '', myD.puuid || '');
       myCheck(myC.label + ' LCSC', myC.lcsc || '', myD.lcsc || '');
       myCheck(myC.label + ' x', Math.round(myC.x * 10) / 10, myD.x);
       myCheck(myC.label + ' y', Math.round(myC.y * 10) / 10, myD.y);
@@ -1871,8 +2259,10 @@ function myRoundTrip() {
     Object.keys(myWant).forEach(function(myName) {
       myCheck('net ' + myName, myWant[myName], myGot[myName]);
     });
-    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Round trip OK: project file and schematic both come back (parts, footprints, LCSC numbers, positions) with ' + Object.keys(myWant).length + ' nets.') +
-      '\nThis only tests this page against itself, not against EasyEDA.');
+    var myExtra = Object.keys(myGot).filter(function(myName) { return !myWant[myName]; });
+    if (myExtra.length) myDiff.push('unexpected extra nets after import (a short circuit?): ' + myExtra.join(', '));
+    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Internal checks passed: project file and schematic come back (parts, footprints, LCSC numbers, positions, ' + Object.keys(myWant).length + ' nets, no shorts), and the structure matches the EasyEDA documentation sample.') +
+      '\nThis only tests this page against itself and the documented format. It does NOT prove EasyEDA accepts the file or converts it to a PCB: test that in EasyEDA Standard.');
   } catch (myErr) {
     myMsg('Round trip error: ' + myErr.message);
   }
