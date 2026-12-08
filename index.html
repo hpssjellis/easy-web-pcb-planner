@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v006</title>
+<title>Software to PCB Bridge v008</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,14 +21,12 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v006</b>
+  <b>Software to PCB Bridge v008</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()">Add Component</button>
   <button onclick="document.getElementById('myFile').click()">Import JSON</button>
-  <button onclick="myExportEasyEda()" title="Imported file: round trip. New board: a PCB document">Export EasyEDA JSON</button>
-  <button onclick="myExportConcept()" title="Always a fresh PCB document made from the concept">Export concept PCB</button>
-  <label title="Stores the concept inside the file (head.c_para) so this page can reload it. Off by default."><input type="checkbox" id="myEmbed"> embed concept</label>
-  <button onclick="myDownload('backup.json', JSON.stringify(myBoard), 'application/json')">Save Backup</button>
+  <button onclick="myExportEasyEda()" title="Schematic for EasyEDA Standard: File > Open > EasyEDA Source">Export EasyEDA schematic</button>
+  <button onclick="mySaveProject()" title="Everything this page knows (positions, rotations, types). Import JSON reads it back exactly.">Save Project</button>
   <button onclick="myDownload('handoff-report.md', myMakeReport(), 'text/markdown')">Handoff Report</button>
   <button onclick="myRoundTrip()">Round-Trip Test</button>
   <button onclick="myFit()">Fit Camera</button>
@@ -82,6 +80,7 @@ pre{white-space:pre-wrap;margin:0}
   <button onclick="myLlmSend()">Send</button>
   <button onclick="myLlmUndo()">Undo Send</button>
   <button onclick="myLlmCopyState()">Copy board state</button>
+  <button onclick="myLoadPrompt()" title="Puts llm-prompt-prep.txt in the box above and copies it, so you can paste it to an LLM">Load LLM prompt</button>
   <h4>Messages</h4>
   <pre id="myMsg">Drag blocks on the board. Click a block to edit it.</pre>
   <h4>Import Report</h4>
@@ -1019,7 +1018,7 @@ function myDrawReport() {
   var myStats = myBoard.stats;
   if (!myStats) return;
   var mySchem = myBoard.sourceFormat === 'schematic';
-  var myMap = {LIB:'Converted to part (frame skipped)', W:'Converted to connection', J:'Junction, used as wiring'};
+  var myMap = {LIB:'Converted to part (frame skipped)', W:'Converted to connection', N:'Converted to net name', J:'Junction, used as wiring'};
   var myRows = Object.keys(myStats).map(function(myKey) {
     var myState = mySchem ? (myMap[myKey] || 'Not kept (schematic only)') : ((myKey === 'TRACK' || myKey === 'PAD') ? 'Rendered' : 'Preserved, not drawn');
     return '<tr><td>' + myEsc(myKey) + '</td><td>' + myStats[myKey] + '</td><td>' + myState + '</td></tr>';
@@ -1029,145 +1028,249 @@ function myDrawReport() {
     'Tracks drawn: ' + myBoard.imported.tracks.length + ', pads drawn: ' + myBoard.imported.pads.length + '<br>Only copper tracks on layers 1 and 2 are drawn. Everything else is kept and re-exported unchanged.');
 }
 
-// ---------- EasyEDA export ----------
-function myToUnit(myMm, myOrigin) {
-  return +(myOrigin + myMm / myUnit).toFixed(3);
-}
+// ---------- EasyEDA schematic export ----------
+// Only a schematic is exported (EasyEDA docType 1). EasyEDA can make the PCB from it.
+// Schematic units: 1 unit = 10 mil = 0.254 mm, the grid is 10 units.
+// Connections become short wires with net labels. Same net label name = same net.
+var myPinGap = 20;
+var myPinLen = 20;
+var myStubLen = 20;
+var myCharW = 7;
+var mySchemId = 0;
 
 function myToMm(myValue, myOrigin) {
   return (myValue - myOrigin) * myUnit;
 }
-
-// Layout of a Standard PCB document follows docs.easyeda.com "EasyEDA Standard Edition Document Format":
-// head, canvas, shape, layers, objects, BBox, preference, DRCRULE, netColors. Units are 10 mil (0.254 mm), Y grows downward.
-var myLayerList = ['1~TopLayer~#FF0000~true~true~true~', '2~BottomLayer~#0000FF~true~false~true~', '3~TopSilkLayer~#FFCC00~true~false~true~', '4~BottomSilkLayer~#66CC33~true~false~true~',
-  '5~TopPasteMaskLayer~#808080~true~false~true~', '6~BottomPasteMaskLayer~#800000~true~false~true~', '7~TopSolderMaskLayer~#800080~true~false~true~0.3', '8~BottomSolderMaskLayer~#AA00FF~true~false~true~0.3',
-  '9~Ratlines~#6464FF~true~false~true~', '10~BoardOutLine~#FF00FF~true~false~true~', '11~Multi-Layer~#C0C0C0~true~false~true~', '12~Document~#FFFFFF~true~false~true~',
-  '13~TopAssembly~#33CC99~false~false~false~', '14~BottomAssembly~#5555FF~false~false~false~', '15~Mechanical~#F022F0~false~false~false~', '19~3DModel~#66CCFF~false~false~false~'];
-var myObjectList = ['All~true~false', 'Component~true~true', 'Prefix~true~true', 'Name~true~false', 'Track~true~true', 'Pad~true~true', 'Via~true~true', 'Hole~true~true', 'Copper_Area~true~true',
-  'Circle~true~true', 'Arc~true~true', 'Solid_Region~true~true', 'Text~true~true', 'Image~true~true', 'Rect~true~true', 'Dimension~true~true', 'Protractor~true~true'];
 
 // text that goes inside a "~" delimited record must not contain the record separators
 function myClean(myText) {
   return String(myText).replace(/[~\r\n\t]+/g, ' ').replace(/#@\$/g, ' ').replace(/\^\^/g, ' ').replace(/`/g, "'").trim();
 }
 
-// shapes made by this page. Their ids start with "ggemg" so they can be told apart from original records.
-// myConceptOnly = the file holds only the concept, so it needs its own board outline.
-function myGenerateShapes(myConceptOnly) {
-  mySyncBoard();
-  var myConcept = myConceptOnly || !myBoard.originalDoc || myHasParts() || myBoard.notes.length > 0;
-  if (!myConcept) return [];
-  var myOx = myBoard.originX, myOy = myBoard.originY;
-  var myList = [], myCount = 0;
-  function myPt(myX, myY) { return myToUnit(myX, myOx) + ' ' + myToUnit(myY, myOy); }
-  function myId() { myCount++; return 'ggemg' + myCount; }
-  function myTrack(myWidth, myLayer, myPts) { return ['TRACK', myWidth, myLayer, '', myPts.join(' '), myId(), '0'].join('~'); }
-  // TEXT~type~x~y~strokeWidth~rotation~mirror~layer~net~fontSize~text~pathStr~display~gId~fontFamily~locked
-  function myText(myX, myY, myString, myLayer, mySize) {
-    return ['TEXT', 'L', myToUnit(myX, myOx), myToUnit(myY, myOy), 0.8, 0, 0, myLayer || 12, '', mySize || 6, myClean(myString), '', '', myId(), '', '0'].join('~');
-  }
+function myNextId() {
+  mySchemId++;
+  return 'gge' + mySchemId;
+}
 
-  if (myConceptOnly || !myBoard.hasOutline) {
-    var myW = myBoard.width, myH = myBoard.height;
-    myList.push(myTrack(1, 10, [myPt(0, 0), myPt(myW, 0), myPt(myW, myH), myPt(0, myH), myPt(0, 0)]));
-  }
-  myList.push(myText(0, -3, 'Board: ' + myBoard.name, 12, 8));
-  myBoard.notes.forEach(function(myN, myI) {
-    myList.push(myText(0, myBoard.height + 4 + myI * 3.5, 'REQ [' + myN.pri + '] ' + myN.text, 12, 6));
-  });
-  // concept parts, pins and functional connections go on layer 12 (document layer), never on copper.
-  // silkscreen text (parts with no pins) goes on the top silk layer 3.
-  myBoard.components.forEach(function(myC) {
-    if (myIsSilk(myC)) {
-      myList.push(myText(myC.x, myC.y, myC.label, 3, Math.max(4, Math.round(myC.h / myUnit * 0.7))));
-      return;
-    }
-    if (!myC.isBoard) {
-      var myAngle = myC.rot * Math.PI / 180;
-      var myCorners = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(function(myS) {
-        var myDx = myS[0] * myC.w / 2, myDy = myS[1] * myC.h / 2;
-        return myPt(myC.x + myDx * Math.cos(myAngle) - myDy * Math.sin(myAngle), myC.y + myDx * Math.sin(myAngle) + myDy * Math.cos(myAngle));
-      });
-      myList.push(myTrack(1, 12, myCorners));
-      myList.push(myText(myC.x, myC.y, myC.label + ': ' + myC.name));
-    }
-    myC.pins.forEach(function(myPin, myIdx) {
-      var myPos = myPadPos(myC, myIdx);
-      // SMD pin = square, THT pin = eight sided circle
-      var myShape = myPin.tht ? [0, 1, 2, 3, 4, 5, 6, 7, 8].map(function(myS) { return myPt(myPos.x + 0.7 * Math.cos(myS * Math.PI / 4), myPos.y + 0.7 * Math.sin(myS * Math.PI / 4)); })
-        : [myPt(myPos.x - 0.6, myPos.y - 0.6), myPt(myPos.x + 0.6, myPos.y - 0.6), myPt(myPos.x + 0.6, myPos.y + 0.6), myPt(myPos.x - 0.6, myPos.y + 0.6), myPt(myPos.x - 0.6, myPos.y - 0.6)];
-      myList.push(myTrack(0.6, 12, myShape));
-      myList.push(myText(myPos.x, myPos.y, myC.label + '.' + (myIdx + 1) + (myPin.name !== String(myIdx + 1) ? ' ' + myPin.name : '') + (myPin.tht ? ' THT' : ''), 12, 4));
+// signal names that meet on one pin are one net, myNetAlias points them to one name
+var myNetAlias = {};
+
+function myNetRep(myName) {
+  while (myNetAlias[myName] && myNetAlias[myName] !== myName) myName = myNetAlias[myName];
+  return myName;
+}
+
+function myNetOf(myK) {
+  var myName = myClean(myK.signal || '').replace(/\s+/g, '_');
+  return myNetRep(myName || 'NET' + myK.id);
+}
+
+// net names on each pin, key is "partId:pinIndex"
+function myPinNets(myWarn) {
+  myNetAlias = {};
+  var myRaw = {}, myMap = {};
+  myBoard.connections.forEach(function(myK) {
+    var myName = myNetOf(myK);
+    ['from', 'to'].forEach(function(mySide) {
+      var myC = myGet(myK[mySide]), myIdx = myK[mySide + 'Pin'];
+      if (!myC) return;
+      if (myIdx == null || !myC.pins[myIdx]) {
+        myWarn.push('Connection ' + myName + ' has no pin on ' + myC.label + ', so that end was not exported.');
+        return;
+      }
+      var myKey = myC.id + ':' + myIdx;
+      myRaw[myKey] = myRaw[myKey] || [];
+      if (myRaw[myKey].indexOf(myName) < 0) myRaw[myKey].push(myName);
     });
   });
-  myBoard.connections.forEach(function(myK) {
-    if (!myGet(myK.from) || !myGet(myK.to)) return;
-    var myA = myEndPos(myK, 'from'), myB = myEndPos(myK, 'to');
-    myList.push(myTrack(0.6, 12, [myA].concat(myK.waypoints || [], [myB]).map(function(myP) { return myPt(myP.x, myP.y); })));
-    myList.push(myText((myA.x + myB.x) / 2, (myA.y + myB.y) / 2, myK.type + ' ' + myK.signal, 12, 4));
+  Object.keys(myRaw).forEach(function(myKey) {
+    var myList = myRaw[myKey];
+    for (var myI = 1; myI < myList.length; myI++) {
+      var myA = myNetRep(myList[0]), myB = myNetRep(myList[myI]);
+      if (myA === myB) continue;
+      myNetAlias[myB] = myA;
+      var myC = myGet(+myKey.split(':')[0]);
+      myWarn.push('Signals ' + myA + ' and ' + myB + ' meet on pin ' + myC.label + '.' + myC.pins[+myKey.split(':')[1]].name + ', so they are one net (' + myA + ').');
+    }
   });
-  return myList;
+  Object.keys(myRaw).forEach(function(myKey) {
+    myMap[myKey] = [];
+    myRaw[myKey].forEach(function(myName) {
+      var myRep = myNetRep(myName);
+      if (myMap[myKey].indexOf(myRep) < 0) myMap[myKey].push(myRep);
+    });
+  });
+  return myMap;
 }
 
-function myConceptData() {
-  return {name:myBoard.name, width:myBoard.width, height:myBoard.height, thickness:myBoard.thickness,
-    originX:myBoard.originX, originY:myBoard.originY, components:myBoard.components, connections:myBoard.connections,
-    notes:myBoard.notes, nextId:myBoard.nextId, hasOutline:myBoard.hasOutline};
+function mySymbolSize(myC, myNets) {
+  var myLeft = Math.ceil(myC.pins.length / 2), myRight = myC.pins.length - myLeft;
+  var myNameL = 0, myNameR = 0, myNetL = 0, myNetR = 0;
+  myC.pins.forEach(function(myP, myI) {
+    var myNet = (myNets[myC.id + ':' + myI] || [''])[0].length;
+    if (myI < myLeft) { myNameL = Math.max(myNameL, myP.name.length); myNetL = Math.max(myNetL, myNet); }
+    else { myNameR = Math.max(myNameR, myP.name.length); myNetR = Math.max(myNetR, myNet); }
+  });
+  var myEdge = myPinLen + myStubLen + 10;
+  return {left:myLeft, w:Math.max(80, Math.ceil(((myNameL + myNameR) * myCharW + 30) / 10) * 10), h:Math.max(myLeft, myRight, 1) * myPinGap,
+    extL:myEdge + myNetL * myCharW, extR:myEdge + myNetR * myCharW, extT:36, extB:10};
 }
 
-function myPcbDoc(myShapes, myEmbed) {
-  var myOx = myBoard.originX, myOy = myBoard.originY;
-  var myPara = {};
-  if (myEmbed) myPara.myConcept = JSON.stringify(myConceptData());
-  return {
-    head:{docType:'3', editorVersion:'6.5.61', newgId:true, c_para:myPara, hasIdFlag:true},
-    canvas:'CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~~0.5~' + myOx + '~' + myOy + '~0~yes',
-    shape:myShapes,
-    layers:myLayerList.slice(),
-    objects:myObjectList.slice(),
-    BBox:{x:myOx, y:myOy, width:+(myBoard.width / myUnit).toFixed(1), height:+(myBoard.height / myUnit).toFixed(1)},
-    preference:{hideFootprints:'', hideNets:''},
-    DRCRULE:{Default:{trackWidth:1, clearance:0.6, viaHoleDiameter:2.4, viaHoleD:1.2}, isRealtime:false, isDrcOnRoutingOrPlaceVia:false, checkObjectToCopperarea:true, showDRCRangeLine:true},
-    netColors:{}
-  };
+function myOverlap(myA, myB) {
+  var myGap = 20;
+  return myA.bx - myA.size.extL < myB.bx + myB.size.w + myB.size.extR + myGap && myB.bx - myB.size.extL < myA.bx + myA.size.w + myA.size.extR + myGap &&
+    myA.by - myA.size.extT < myB.by + myB.size.h + myB.size.extB + myGap && myB.by - myB.size.extT < myA.by + myA.size.h + myA.size.extB + myGap;
 }
 
-// a new board becomes a PCB document. An imported file is cloned and only its PCB shapes are replaced;
-// an imported schematic (which has no PCB) goes back unchanged.
-function myBuildJson(myEmbed) {
-  if (!myBoard.originalDoc) return JSON.stringify(myPcbDoc(myGenerateShapes(false), myEmbed), null, 2);
-  var myDoc = JSON.parse(JSON.stringify(myBoard.originalDoc));
-  var myFound = [];
-  myFindDocs(myDoc, '', myFound);
-  var myHit = myFound.find(function(myD) { return myD.docType === '3'; });
-  var myGen = myHit ? myGenerateShapes(false) : [];
-  var myEmbedNow = !!myEmbed && myHasParts();
-  if (!myHit || (!myGen.length && !myEmbedNow)) return JSON.stringify(myDoc, null, 2);
-  var myNode = myHit.node;
-  myNode.shape = myBoard.rawShapes.concat(myGen);
-  if (myEmbedNow) {
-    myNode.head = myNode.head || {};
-    myNode.head.c_para = myNode.head.c_para || {};
-    myNode.head.c_para.myConcept = JSON.stringify(myConceptData());
+function myAnyOverlap(myParts) {
+  for (var myI = 0; myI < myParts.length; myI++) {
+    for (var myJ = myI + 1; myJ < myParts.length; myJ++) {
+      if (myOverlap(myParts[myI], myParts[myJ])) return true;
+    }
   }
-  if (myHit.holder && myHit.wasString) myHit.holder[myHit.key] = JSON.stringify(myNode);
-  return JSON.stringify(myDoc, null, 2);
+  return false;
 }
 
-function myBuildConcept(myEmbed) {
-  return JSON.stringify(myPcbDoc(myGenerateShapes(true), myEmbed), null, 2);
+// keep the board arrangement: enlarge the board positions until no symbols overlap. Returns false if that never works.
+function myPlaceSymbols(myParts) {
+  for (var myScale = 1; myScale <= 60; myScale++) {
+    myParts.forEach(function(myP) {
+      myP.bx = Math.round((myP.c.x * myScale - myP.size.w / 2) / 10) * 10;
+      myP.by = Math.round((myP.c.y * myScale - myP.size.h / 2) / 10) * 10;
+    });
+    if (!myAnyOverlap(myParts)) return true;
+  }
+  var myX = 0, myY = 0, myRowH = 0;
+  myParts.forEach(function(myP) {
+    var myWide = myP.size.extL + myP.size.w + myP.size.extR + 40;
+    if (myX > 0 && myX + myWide > 1600) { myX = 0; myY += myRowH + 40; myRowH = 0; }
+    myP.bx = Math.round((myX + myP.size.extL) / 10) * 10;
+    myP.by = Math.round((myY + myP.size.extT) / 10) * 10;
+    myX += myWide;
+    myRowH = Math.max(myRowH, myP.size.extT + myP.size.h + myP.size.extB);
+  });
+  return false;
+}
+
+// the main board part (edge connectors) sits to the left of everything else
+function myPlaceBoardSymbol(myBrd, myOthers) {
+  var myLeft = 0, myTop = 0;
+  if (myOthers.length) {
+    myLeft = Math.min.apply(null, myOthers.map(function(myP) { return myP.bx - myP.size.extL; }));
+    myTop = Math.min.apply(null, myOthers.map(function(myP) { return myP.by - myP.size.extT; }));
+  }
+  myBrd.bx = Math.round((myLeft - 60 - myBrd.size.extR - myBrd.size.w) / 10) * 10;
+  myBrd.by = Math.round((myTop + myBrd.size.extT) / 10) * 10;
+}
+
+// pins 1..half run down the left side, the rest down the right side (same as the 3D view)
+function myPinDot(myP, myI) {
+  var myOnLeft = myI < myP.size.left;
+  var myRow = myOnLeft ? myI : myI - myP.size.left;
+  return {onLeft:myOnLeft, x:myOnLeft ? myP.bx - myPinLen : myP.bx + myP.size.w + myPinLen, y:myP.by + myPinGap / 2 + myRow * myPinGap};
+}
+
+// T~kind~x~y~rotation~color~font~size~weight~style~baseline~type~text~visible~anchor~id
+function myTextRec(myKind, myX, myY, myString, myAnchor) {
+  return ['T', myKind, myX, myY, 0, '#000080', 'Arial', '9pt', '', '', '', 'comment', myClean(myString), 1, myAnchor, myNextId()].join('~');
+}
+
+function myPartRec(myP) {
+  var myC = myP.c, myS = myP.size;
+  var myAttrs = ['Contributor', 'Easy Web PCB Planner'];
+  if (!myC.isBoard) myAttrs.push('Board Position (mm)', 'x=' + Math.round(myC.x * 10) / 10 + ' y=' + Math.round(myC.y * 10) / 10 + ' rot=' + myC.rot);
+  [['Concept Name', myC.name], ['Voltage', myC.voltage], ['Protocol', myC.protocol], ['Notes', myC.notes]].forEach(function(myA) {
+    if (myA[1]) myAttrs.push(myA[0], myClean(myA[1]));
+  });
+  var myItems = ['LIB~' + myP.bx + '~' + myP.by + '~' + myAttrs.join('`') + '`~~0~' + myNextId()];
+  myItems.push(['R', myP.bx, myP.by, '', '', myS.w, myS.h, '#880000', 1, 0, '#FFFFCC', myNextId()].join('~'));
+  myItems.push(myTextRec('P', myP.bx, myP.by - 4, myC.label, 'start'));
+  myItems.push(myTextRec('N', myP.bx, myP.by - 16, myC.name, 'start'));
+  myC.pins.forEach(function(myPin, myI) {
+    var myD = myPinDot(myP, myI);
+    var myAnchor = myD.onLeft ? 'start' : 'end';
+    var myNameX = myD.onLeft ? myP.bx + 5 : myP.bx + myS.w - 5;
+    var myNumX = myD.onLeft ? myD.x + 2 : myD.x - 2;
+    // P~show~electric~number~x~y~rotation~id ^^ dot ^^ line ^^ name ^^ number ^^ (no inverter circle) ^^ (no clock)
+    myItems.push(['P', 'show', 0, myI + 1, myD.x, myD.y, myD.onLeft ? 180 : 0, myNextId()].join('~') +
+      '^^' + myD.x + '~' + myD.y +
+      '^^M ' + myD.x + ' ' + myD.y + ' h ' + (myD.onLeft ? myPinLen : -myPinLen) + '~#880000' +
+      '^^' + ['1', myNameX, myD.y + 3, 0, myClean(myPin.name), myAnchor, '', '9pt'].join('~') +
+      '^^' + ['1', myNumX, myD.y - 3, 0, myI + 1, myAnchor, '', '7pt'].join('~') + '^^~~^^~');
+  });
+  return myItems.join('#@$');
+}
+
+// returns {text, warnings, parts, nets}
+function myBuildSchematic() {
+  mySyncBoard();
+  mySchemId = 0;
+  var myWarn = [], myShapes = [];
+  var myNets = myPinNets(myWarn);
+  var myParts = myBoard.components.filter(function(myC) { return myC.pins.length > 0; }).map(function(myC) {
+    return {c:myC, size:mySymbolSize(myC, myNets), bx:0, by:0};
+  });
+  var myNormal = myParts.filter(function(myP) { return !myP.c.isBoard; });
+  var myBrd = myParts.filter(function(myP) { return myP.c.isBoard; })[0];
+  if (!myPlaceSymbols(myNormal)) myWarn.push('The parts are too close together to copy the board layout, so they were placed in rows.');
+  if (myBrd) myPlaceBoardSymbol(myBrd, myNormal);
+
+  // shift everything so the drawing starts at 100, 100
+  var myMinX = 0, myMinY = 0, myMaxX = 200, myMaxY = 100;
+  if (myParts.length) {
+    myMinX = Math.min.apply(null, myParts.map(function(myP) { return myP.bx - myP.size.extL; }));
+    myMinY = Math.min.apply(null, myParts.map(function(myP) { return myP.by - myP.size.extT; }));
+    myMaxX = Math.max.apply(null, myParts.map(function(myP) { return myP.bx + myP.size.w + myP.size.extR; }));
+    myMaxY = Math.max.apply(null, myParts.map(function(myP) { return myP.by + myP.size.h + myP.size.extB; }));
+  }
+  var myDx = Math.round((100 - myMinX) / 10) * 10, myDy = Math.round((100 - myMinY) / 10) * 10;
+  myParts.forEach(function(myP) { myP.bx += myDx; myP.by += myDy; });
+  myMinX += myDx; myMaxX += myDx; myMinY += myDy; myMaxY += myDy;
+
+  myShapes.push(myTextRec('L', myMinX, myMinY - 40, 'Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)', 'start'));
+  myParts.forEach(function(myP) { myShapes.push(myPartRec(myP)); });
+
+  // a short wire and a net label on every connected pin
+  myParts.forEach(function(myP) {
+    myP.c.pins.forEach(function(myPin, myI) {
+      var myList = myNets[myP.c.id + ':' + myI];
+      if (!myList) return;
+      var myD = myPinDot(myP, myI);
+      var myEnd = myD.onLeft ? myD.x - myStubLen : myD.x + myStubLen;
+      myShapes.push(['W', myD.x + ' ' + myD.y + ' ' + myEnd + ' ' + myD.y, '#008800', 1, 0, 'none', myNextId()].join('~'));
+      // N~x~y~rotation~color~name~id~anchor~textX~textY~font~size
+      myShapes.push(['N', myEnd, myD.y, myD.onLeft ? 180 : 0, '#0000FF', myList[0], myNextId(), myD.onLeft ? 'end' : 'start', myD.onLeft ? myEnd - 2 : myEnd + 2, myD.y, 'Arial', '9pt'].join('~'));
+    });
+  });
+
+  // requirements and silkscreen text become plain text lines under the drawing
+  var myLines = [];
+  myBoard.notes.forEach(function(myN) { myLines.push('REQ [' + myN.pri + '] ' + myN.text); });
+  myBoard.components.filter(myIsSilk).forEach(function(myC) { myLines.push('SILKSCREEN "' + myC.label + '" at x=' + myC.x + ' y=' + myC.y + ' mm'); });
+  myLines.forEach(function(myLine, myI) { myShapes.push(myTextRec('L', myMinX, myMaxY + 40 + myI * 16, myLine, 'start')); });
+
+  var myCw = Math.max(1200, Math.ceil((myMaxX + 200) / 100) * 100);
+  var myCh = Math.max(1200, Math.ceil((myMaxY + 100 + myLines.length * 16 + 100) / 100) * 100);
+  var myDoc = {
+    head:{docType:'1', editorVersion:'6.5.5', newgId:true, c_para:{'Prefix Start':'1'}, hasIdFlag:true, x:'0', y:'0'},
+    canvas:'CA~' + myCw + '~' + myCh + '~#FFFFFF~yes~#CCCCCC~10~' + myCw + '~' + myCh + '~line~10~pixel~5~0~0',
+    shape:myShapes,
+    BBox:{x:myMinX, y:myMinY - 40, width:myMaxX - myMinX, height:myMaxY - myMinY + 40 + myLines.length * 16},
+    colors:{}
+  };
+  var myNames = {};
+  Object.keys(myNets).forEach(function(myKey) { myNets[myKey].forEach(function(myName) { myNames[myName] = true; }); });
+  return {text:JSON.stringify(myDoc, null, 2), warnings:myWarn, parts:myParts.length, nets:Object.keys(myNames).length};
 }
 
 function myExportEasyEda() {
-  myDownload(myBoard.originalDoc ? 'easyeda-roundtrip.json' : 'pcb-concept-easyeda.json', myBuildJson(document.getElementById('myEmbed').checked), 'application/json');
-  myMsg(myBoard.originalDoc ? 'Exported your imported file with only its PCB shapes updated (a schematic goes back unchanged).' :
-    'Exported a PCB document. In EasyEDA Standard use File > Open > EasyEDA Source.\nConcept parts, pins and connections are on layer 12 (Document), silkscreen text on layer 3. No copper is drawn.');
-}
-
-function myExportConcept() {
-  myDownload('pcb-concept-easyeda.json', myBuildConcept(document.getElementById('myEmbed').checked), 'application/json');
-  myMsg('Exported the concept as a PCB document. In EasyEDA Standard use File > Open > EasyEDA Source.\nParts, pins and connections are on layer 12 (Document), silkscreen text on layer 3.');
+  var myOut = myBuildSchematic();
+  myDownload('easyeda-schematic.json', myOut.text, 'application/json');
+  myMsg('Exported an EasyEDA schematic: ' + myOut.parts + ' parts, ' + myOut.nets + ' nets.\n' +
+    'In EasyEDA Standard use File > Open > EasyEDA Source.\n' +
+    'Connections are net labels: the same name means the same net. No PCB is exported.\n' +
+    'Parts have no footprints yet, pick them in EasyEDA before Convert Schematic to PCB.' +
+    (myOut.warnings.length ? '\nWarnings:\n' + myOut.warnings.join('\n') : ''));
 }
 
 function myDownload(myName, myText, myMime) {
@@ -1178,13 +1281,19 @@ function myDownload(myName, myText, myMime) {
   URL.revokeObjectURL(myLink.href);
 }
 
+function mySaveProject() {
+  mySyncBoard();
+  myDownload((myBoard.name || 'project').replace(/[^a-z0-9]+/gi, '-') + '.json', JSON.stringify(myBoard), 'application/json');
+  myMsg('Saved the project file. Import JSON reads it back exactly. This file is for this page, not for EasyEDA.');
+}
+
 // ---------- EasyEDA import ----------
 // finds every "shape" array anywhere in the file (top level, dataStr, schematics, pcbs)
 function myFindDocs(myNode, myPath, myOut, myParent, myHolder, myKey, myWasString) {
   if (!myNode || typeof myNode !== 'object') return;
   if (Array.isArray(myNode.shape)) {
     myOut.push({path:myPath || '/', shape:myNode.shape, node:myNode, parent:myParent || null, holder:myHolder || null, key:myKey, wasString:!!myWasString,
-      docType:String((myNode.head && myNode.head.docType) || myNode.docType || ''),
+      docType:typeof myNode.head === 'string' ? myNode.head.split('~')[0] : String((myNode.head && myNode.head.docType) || myNode.docType || ''),
       desc:(myParent && typeof myParent.description === 'string') ? myParent.description : ''});
   }
   Object.keys(myNode).forEach(function(myName) {
@@ -1216,7 +1325,7 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
   var myB = myNewBoard();
   myB.name = myTitle || 'Imported schematic';
   myB.sourceFormat = 'schematic';
-  var myStats = {}, myLibs = [], myWires = [], myPins = [];
+  var myStats = {}, myLibs = [], myWires = [], myPins = [], myLabels = [];
   myDoc.shape.forEach(function(myS) {
     var myType = typeof myS === 'string' ? myS.split('~')[0] : 'OBJECT';
     myStats[myType] = (myStats[myType] || 0) + 1;
@@ -1227,6 +1336,10 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
       myWires.push(myLine);
     }
     if (myType === 'LIB' && myS.split('#@$')[0].indexOf('frame_lib') < 0) myLibs.push(myS);
+    if (myType === 'N') {
+      var myNf = myS.split('~');
+      myLabels.push({x:+myNf[1], y:+myNf[2], name:myNf[5] || ''});
+    }
   });
 
   var myParts = myLibs.map(function(myS, myIndex) {
@@ -1279,7 +1392,7 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
 
   // union-find: pins and wires that touch end up in the same group (a net)
   var myParent = [];
-  for (var myN = 0; myN < myPins.length + myWires.length; myN++) myParent.push(myN);
+  for (var myN = 0; myN < myPins.length + myWires.length + myLabels.length; myN++) myParent.push(myN);
   function myRoot(myI) { while (myParent[myI] !== myI) myI = myParent[myI]; return myI; }
   function myJoin(myI, myJ2) { myParent[myRoot(myI)] = myRoot(myJ2); }
   myWires.forEach(function(myW, myWi) {
@@ -1289,6 +1402,18 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
     myWires.forEach(function(myW2, myWj) {
       if (myWj > myWi && (myW.some(function(myP) { return myOnPolyline(myP[0], myP[1], myW2); }) || myW2.some(function(myP) { return myOnPolyline(myP[0], myP[1], myW); }))) myJoin(myPins.length + myWi, myPins.length + myWj);
     });
+  });
+  // a net label touches a pin or a wire, and labels with the same name are one net
+  var myLabelFirst = {}, myNetNames = {};
+  myLabels.forEach(function(myL, myLi) {
+    var myNode = myPins.length + myWires.length + myLi;
+    myPins.forEach(function(myPin, myPi) { if (myOnSegment(myL.x, myL.y, myPin.a, myPin.b)) myJoin(myNode, myPi); });
+    myWires.forEach(function(myW, myWi) { if (myOnPolyline(myL.x, myL.y, myW)) myJoin(myNode, myPins.length + myWi); });
+    if (myLabelFirst[myL.name] === undefined) myLabelFirst[myL.name] = myNode; else myJoin(myNode, myLabelFirst[myL.name]);
+  });
+  myLabels.forEach(function(myL, myLi) {
+    var myR2 = myRoot(myPins.length + myWires.length + myLi);
+    if (!myNetNames[myR2]) myNetNames[myR2] = myL.name;
   });
   var myNets = {};
   myPins.forEach(function(myPin, myPi) {
@@ -1304,7 +1429,7 @@ function myParseSchematic(myDoc, myTitle, myDocCount) {
     myOthers.forEach(function(myPin) {
       if (myDone[myPin.comp]) return;
       myDone[myPin.comp] = true;
-      myB.connections.push({id:myB.nextId++, from:myMadeComps[myFirst.comp].id, to:myMadeComps[myPin.comp].id, type:'Other', signal:'NET' + myNetNo, fromPin:myFirst.idx, toPin:myPin.idx,
+      myB.connections.push({id:myB.nextId++, from:myMadeComps[myFirst.comp].id, to:myMadeComps[myPin.comp].id, type:'Other', signal:myNetNames[myKey] || 'NET' + myNetNo, fromPin:myFirst.idx, toPin:myPin.idx,
         notes:myParts[myFirst.comp].ref + ' pin ' + myFirst.num + ' to ' + myParts[myPin.comp].ref + ' pin ' + myPin.num});
     });
   });
@@ -1421,32 +1546,47 @@ async function myImport(myEvent) {
 }
 
 // ---------- round trip test ----------
+// net name -> sorted list of "ref.pin" ends
+function myNetSets(myBd, myOnlyPinned) {
+  var mySets = {};
+  myBd.connections.forEach(function(myK) {
+    var myA = myBd.components.find(function(myC) { return myC.id === myK.from; });
+    var myB = myBd.components.find(function(myC) { return myC.id === myK.to; });
+    if (!myA || !myB || myK.fromPin == null || myK.toPin == null) return;
+    var myName = myOnlyPinned ? myNetOf(myK) : myK.signal;
+    mySets[myName] = mySets[myName] || {};
+    mySets[myName][myA.label + '.' + myA.pins[myK.fromPin].name] = true;
+    mySets[myName][myB.label + '.' + myB.pins[myK.toPin].name] = true;
+  });
+  Object.keys(mySets).forEach(function(myName) { mySets[myName] = Object.keys(mySets[myName]).sort().join(' '); });
+  return mySets;
+}
+
 function myRoundTrip() {
   try {
     var myDiff = [];
     function myCheck(myName, myA, myB) { if (myA !== myB) myDiff.push(myName + ': ' + myA + ' vs ' + myB); }
-    var myB2 = myParse(myBuildConcept(true));
-    myCheck('width', myBoard.width, myB2.width);
-    myCheck('height', myBoard.height, myB2.height);
-    myCheck('components', myBoard.components.length, myB2.components.length);
-    myCheck('connections', myBoard.connections.length, myB2.connections.length);
-    myBoard.components.forEach(function(myC) {
-      var myD = myB2.components.find(function(myX) { return myX.id === myC.id; });
-      if (!myD) { myDiff.push('missing component ' + myC.label); return; }
-      ['label', 'name', 'x', 'y', 'w', 'h', 'rot', 'notes'].forEach(function(myKey) { myCheck(myC.label + '.' + myKey, myC[myKey], myD[myKey]); });
+    mySyncBoard();
+
+    // test 1: Save Project then Import must give the same board
+    var myP = myParse(JSON.stringify(myBoard));
+    myCheck('project components', myBoard.components.length, myP.components.length);
+    myCheck('project connections', myBoard.connections.length, myP.connections.length);
+
+    // test 2: the exported schematic must come back with the same parts, pin names and nets
+    var myS = myParse(myBuildSchematic().text);
+    myBoard.components.filter(function(myC) { return !myC.isBoard && myC.pins.length > 0; }).forEach(function(myC) {
+      var myD = myS.components.find(function(myX) { return myX.label === myC.label; });
+      if (!myD) { myDiff.push('schematic is missing part ' + myC.label); return; }
       myCheck(myC.label + ' pin count', myC.pins.length, myD.pins.length);
+      myC.pins.forEach(function(myPin, myI) { if (myD.pins[myI]) myCheck(myC.label + ' pin ' + (myI + 1) + ' name', myPin.name, myD.pins[myI].name); });
     });
-    myBoard.connections.forEach(function(myK, myI) {
-      var myD = myB2.connections[myI];
-      if (!myD) return;
-      ['signal', 'type', 'fromPin', 'toPin'].forEach(function(myKey) { myCheck('connection ' + (myI + 1) + '.' + myKey, myK[myKey], myD[myKey]); });
+    var myWant = myNetSets(myBoard, true), myGot = myNetSets(myS, false);
+    Object.keys(myWant).forEach(function(myName) {
+      myCheck('net ' + myName, myWant[myName], myGot[myName]);
     });
-    var myNote = '';
-    if (myBoard.originalDoc) {
-      var mySame = JSON.stringify(JSON.parse(myBuildJson(false))) === JSON.stringify(myBoard.originalDoc);
-      myNote = mySame ? '\nThe round-trip export is IDENTICAL to the file you imported.' : '\nThe round-trip export differs from the imported file (expected if you added parts or notes to an imported PCB).';
-    }
-    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Concept round trip OK: ' + myB2.components.length + ' components, ' + myB2.connections.length + ' connections.') + myNote + '\nThis only tests this page against itself, not against EasyEDA.');
+    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Round trip OK: project file and schematic both come back with ' + Object.keys(myWant).length + ' nets.') +
+      '\nThis only tests this page against itself, not against EasyEDA.');
   } catch (myErr) {
     myMsg('Round trip error: ' + myErr.message);
   }
@@ -1479,7 +1619,7 @@ function myMakeReport() {
   return myT;
 }
 
-// ---------- LLM commands (see prompt-prep-v005.txt) ----------
+// ---------- LLM commands (see llm-prompt-prep.txt) ----------
 function myNum(myValue, myFallback) {
   var myN = parseFloat(myValue);
   return isNaN(myN) ? myFallback : myN;
@@ -1688,6 +1828,7 @@ function myLlmSnapshot() {
 function myLlmSend() {
   var myText = document.getElementById('myLlmText').value.trim();
   if (!myText) { myMsg('Paste the LLM commands first.'); return; }
+  if (/^PROMPT PREP/i.test(myText)) { myMsg('The box still holds the LLM prompt. Paste your LLM reply (the JSON) over it, then press Send.'); return; }
   var myData;
   try {
     var myStart = myText.search(/[\[{]/);
@@ -1735,6 +1876,27 @@ function myCopyFallback(myText) {
   document.execCommand('copy');
   document.body.removeChild(myBox);
   myMsg('Board state copied. Paste it to your LLM with your request.');
+}
+
+var myPromptUrls = ['llm-prompt-prep.txt', 'https://raw.githubusercontent.com/hpssjellis/easy-web-pcb-planner/main/llm-prompt-prep.txt'];
+
+async function myLoadPrompt() {
+  var myText = '';
+  for (var myI = 0; myI < myPromptUrls.length && !myText; myI++) {
+    try {
+      var myRes = await fetch(myPromptUrls[myI]);
+      if (myRes.ok) myText = await myRes.text();
+    } catch (myErr) {}
+  }
+  if (!myText) { myMsg('Could not load llm-prompt-prep.txt. Check your internet connection.'); return; }
+  var myBox = document.getElementById('myLlmText');
+  myBox.value = myText;
+  myBox.focus();
+  myBox.select();
+  var myCopied = false;
+  try { await navigator.clipboard.writeText(myText); myCopied = true; } catch (myErr) {}
+  myMsg('Loaded the LLM prompt (' + myText.length + ' characters) into the box' + (myCopied ? ' and copied it.' : '. Press Ctrl+C to copy it.') +
+    '\nPaste it to your LLM, then add the board state (Copy board state) and your request.\nPaste the reply over this text before pressing Send.');
 }
 
 function myLlmCopyState() {
