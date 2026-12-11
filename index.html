@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v011</title>
+<title>Software to PCB Bridge v012</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v011</b>
+  <b>Software to PCB Bridge v012</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -29,6 +29,7 @@ pre{white-space:pre-wrap;margin:0}
   <button onclick="myAddCatalogPart()" title="Adds a standard 1206 part with its EasyEDA footprint and LCSC number">Add Part</button>
   <button onclick="document.getElementById('myFile').click()">Import JSON</button>
   <button onclick="myExportEasyEda()" title="Schematic for EasyEDA Standard: File > Open > EasyEDA Source">Export EasyEDA schematic</button>
+  <button onclick="myExportKiCad()" title="KiCad 8 schematic + project file. Also opens in Altium Designer (Import Wizard), EasyEDA and Altium 365 Viewer">Export KiCad schematic</button>
   <button onclick="myExportBom()" title="JLCPCB BOM file: Comment, Designator, Footprint, LCSC Part #">BOM (CSV)</button>
   <button onclick="myCheckStock()" title="Asks jlcsearch.tscircuit.com if the LCSC parts are in stock">Check stock</button>
   <button onclick="mySaveProject()" title="Everything this page knows (positions, rotations, types). Import JSON reads it back exactly.">Save Project</button>
@@ -1918,6 +1919,127 @@ function myBomText(myRows) {
   return myRows.map(function(myR) {
     return myR.refs.join(',') + ' | ' + myR.comment + ' | ' + (myR.footprint || 'NO FOOTPRINT') + ' | ' + (myR.lcsc || 'no LCSC #') + (myR.tier ? ' | ' + myR.tier : '');
   }).join('\n');
+}
+
+// ---------- KiCad schematic export (KiCad 8 file format) ----------
+// Every pin gets a 2.54 mm wire stub with a net label, so same label = same net, with no routing needed.
+// Altium Designer (Import Wizard), EasyEDA and Altium 365 Viewer read KiCad files.
+// Footprint names are standard KiCad library names. Parts with no entry here get an empty footprint field.
+var myKiFoot = {Resistor:'Resistor_SMD:R_1206_3216Metric', Capacitor:'Capacitor_SMD:C_1206_3216Metric', Tantalum:'Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A',
+  LED:'LED_SMD:LED_1206_3216Metric', 'LED 0805':'LED_SMD:LED_0805_2012Metric', Trimpot:'Potentiometer_THT:Potentiometer_Bourns_3386P_Vertical',
+  'Header 2x2':'Connector_PinHeader_2.54mm:PinHeader_2x02_P2.54mm_Vertical', 'IDC 2x3':'Connector_IDC:IDC-Header_2x03_P2.54mm_Vertical',
+  Connector:'Connector_PinSocket_2.54mm:PinSocket_1x02_P2.54mm_Vertical', Battery:'Battery:BatteryHolder_Keystone_3034_1x20mm'};
+
+function myKiUuid() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(myCh) {
+    var myR = Math.random() * 16 | 0;
+    return (myCh === 'x' ? myR : (myR & 3 | 8)).toString(16);
+  });
+}
+
+function myKiStr(myText) {
+  return '"' + String(myText == null ? '' : myText).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"';
+}
+
+function myKiNum(myValue) { return String(Math.round(myValue * 100) / 100); }
+
+// KiCad LED footprints have the cathode on pad 1, so the 0805 LED (pin 1 = anode here) is numbered the other way round
+function myKiPinNum(myC, myI) {
+  return myC.kind === 'LED 0805' ? (myI === 0 ? '2' : '1') : String(myI + 1);
+}
+
+function myKiProp(myName, myValue, myX, myY, myHide) {
+  return '(property ' + myKiStr(myName) + ' ' + myKiStr(myValue) + ' (at ' + myKiNum(myX) + ' ' + myKiNum(myY) + ' 0) (effects (font (size 1.27 1.27))' + (myHide ? ' hide' : '') + '))';
+}
+
+function myBuildKiCad() {
+  mySyncBoard();
+  var myWarn = [], myNets = myPinNets(myWarn), myRoot = myKiUuid();
+  var myFile = (myBoard.name || 'board').replace(/[^A-Za-z0-9_-]+/g, '_');
+  var myParts = myBoard.components.filter(function(myC) { return myC.pins.length > 0; }).map(function(myC) {
+    return {c:myC, size:mySymbolSize(myC, myNets), bx:0, by:0};
+  });
+  var myNormal = myParts.filter(function(myP) { return !myP.c.isBoard; });
+  var myBrd = myParts.filter(function(myP) { return myP.c.isBoard; })[0];
+  myPlaceSymbols(myNormal);
+  if (myBrd) myPlaceBoardSymbol(myBrd, myNormal);
+  var myMinX = 0, myMinY = 0;
+  if (myParts.length) {
+    myMinX = Math.min.apply(null, myParts.map(function(myP) { return myP.bx - myP.size.extL; }));
+    myMinY = Math.min.apply(null, myParts.map(function(myP) { return myP.by - myP.size.extT; }));
+  }
+  var myLibs = {}, myLibText = [], myBody = [], myUsed = {}, myMaxX = 100, myMaxY = 60, myNoFoot = [];
+  myParts.forEach(function(myP) {
+    var myC = myP.c, myLeft = myP.size.left, myRows = Math.max(myLeft, myC.pins.length - myLeft, 1);
+    var myW = Math.max(5.08, Math.round(myP.size.w * 0.127 / 2.54) * 2.54), myH = myRows * 2.54;
+    var myX = Math.round(((myP.bx - myMinX) * 0.127 + 50 + myW / 2) / 1.27) * 1.27;
+    var myY = Math.round(((myP.by - myMinY) * 0.127 + 50 + myH / 2) / 1.27) * 1.27;
+    myMaxX = Math.max(myMaxX, myX + myW / 2 + 60);
+    myMaxY = Math.max(myMaxY, myY + myH / 2 + 30);
+    var myRef = myC.label;
+    if (!/\d$/.test(myRef)) myRef += '1';
+    while (myUsed[myRef]) myRef = myRef.replace(/(\d+)$/, function(myN) { return +myN + 1; });
+    myUsed[myRef] = true;
+    var myShowNames = !myP.size.small || /^(LED|Battery|Tantalum)/.test(myC.kind);
+    var mySig = [myC.kind || myC.name, myW, myShowNames, myC.pins.map(function(myPin) { return myPin.name; }).join(',')].join('|');
+    if (!myLibs[mySig]) {
+      var myShort = (myC.isBoard ? 'Board' : (myC.kind || myC.name || 'Part')).replace(/[^A-Za-z0-9_.+-]+/g, '_') + '_' + (Object.keys(myLibs).length + 1);
+      myLibs[mySig] = myShort;
+      var myPins = myC.pins.map(function(myPin, myI) {
+        var myOnLeft = myI < myLeft, myRow = myOnLeft ? myI : myI - myLeft;
+        return '      (pin passive line (at ' + myKiNum((myOnLeft ? -1 : 1) * (myW / 2 + 2.54)) + ' ' + myKiNum(myH / 2 - 1.27 - myRow * 2.54) + ' ' + (myOnLeft ? 0 : 180) + ') (length 2.54)\n' +
+          '        (name ' + myKiStr(myPin.name) + ' (effects (font (size 1.016 1.016))))\n' +
+          '        (number ' + myKiStr(myKiPinNum(myC, myI)) + ' (effects (font (size 1.016 1.016)))))';
+      });
+      myLibText.push('    (symbol ' + myKiStr('Bridge:' + myShort) + '\n      (pin_names (offset 1.016)' + (myShowNames ? '' : ' hide') + ')\n      (exclude_from_sim no) (in_bom yes) (on_board yes)\n      ' +
+        myKiProp('Reference', (myRef.match(/^[A-Za-z]+/) || ['U'])[0], 0, myH / 2 + 1.27) + '\n      ' + myKiProp('Value', myShort, 0, -myH / 2 - 1.27) + '\n      ' +
+        myKiProp('Footprint', '', 0, 0, true) + '\n      ' + myKiProp('Datasheet', '', 0, 0, true) + '\n' +
+        '      (symbol ' + myKiStr(myShort + '_0_1') + '\n        (rectangle (start ' + myKiNum(-myW / 2) + ' ' + myKiNum(myH / 2) + ') (end ' + myKiNum(myW / 2) + ' ' + myKiNum(-myH / 2) + ') (stroke (width 0.254) (type default)) (fill (type background))))\n' +
+        '      (symbol ' + myKiStr(myShort + '_1_1') + '\n' + myPins.join('\n') + '))');
+    }
+    var myFoot = myC.isBoard ? '' : (myKiFoot[myC.kind] || '');
+    if (!myFoot && !myC.isBoard) myNoFoot.push(myRef);
+    var myOn = myC.isBoard ? 'no' : 'yes';
+    var myProps = [myKiProp('Reference', myRef, myX, myY - myH / 2 - 1.27), myKiProp('Value', myC.value || myC.name, myX, myY + myH / 2 + 1.27), myKiProp('Footprint', myFoot, myX, myY, true), myKiProp('Datasheet', '', myX, myY, true)];
+    if (myC.lcsc) myProps.push(myKiProp('LCSC', myC.lcsc, myX, myY, true));
+    if (myC.mpn) myProps.push(myKiProp('MPN', myC.mpn, myX, myY, true));
+    myBody.push('  (symbol (lib_id ' + myKiStr('Bridge:' + myLibs[mySig]) + ') (at ' + myKiNum(myX) + ' ' + myKiNum(myY) + ' 0) (unit 1)\n    (exclude_from_sim no) (in_bom ' + myOn + ') (on_board ' + myOn + ') (dnp no) (uuid ' + myKiStr(myKiUuid()) + ')\n    ' + myProps.join('\n    ') + '\n' +
+      myC.pins.map(function(myPin, myI) { return '    (pin ' + myKiStr(myKiPinNum(myC, myI)) + ' (uuid ' + myKiStr(myKiUuid()) + '))'; }).join('\n') +
+      '\n    (instances (project ' + myKiStr(myFile) + ' (path ' + myKiStr('/' + myRoot) + ' (reference ' + myKiStr(myRef) + ') (unit 1)))))');
+    myC.pins.forEach(function(myPin, myI) {
+      var myList = myNets[myC.id + ':' + myI];
+      if (!myList || !myList.length) return;
+      var myOnLeft = myI < myLeft, myRow = myOnLeft ? myI : myI - myLeft, myDir = myOnLeft ? -1 : 1;
+      var myTx = myX + myDir * (myW / 2 + 2.54), myTy = myY - myH / 2 + 1.27 + myRow * 2.54, myEx = myTx + myDir * 2.54;
+      myBody.push('  (wire (pts (xy ' + myKiNum(myTx) + ' ' + myKiNum(myTy) + ') (xy ' + myKiNum(myEx) + ' ' + myKiNum(myTy) + ')) (stroke (width 0) (type default)) (uuid ' + myKiStr(myKiUuid()) + '))');
+      myBody.push('  (label ' + myKiStr(myList[0]) + ' (at ' + myKiNum(myEx) + ' ' + myKiNum(myTy) + ' ' + (myOnLeft ? 180 : 0) + ') (effects (font (size 1.27 1.27)) (justify ' + (myOnLeft ? 'right' : 'left') + ' bottom)) (uuid ' + myKiStr(myKiUuid()) + '))');
+    });
+  });
+  var myLines = [];
+  myBoard.notes.forEach(function(myN) { myLines.push('REQ [' + myN.pri + '] ' + myN.text); });
+  myBoard.components.filter(myIsSilk).forEach(function(myC) { myLines.push('SILKSCREEN "' + myC.label + '" at x=' + myC.x + ' y=' + myC.y + ' mm'); });
+  myLines.forEach(function(myLine, myI) {
+    myBody.push('  (text ' + myKiStr(myLine) + ' (exclude_from_sim no) (at 50 ' + myKiNum(myMaxY - 20 + myI * 5) + ' 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid ' + myKiStr(myKiUuid()) + '))');
+  });
+  var myPaperW = Math.max(297, Math.ceil(myMaxX / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + myLines.length * 5 + 30) / 10) * 10);
+  var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v012"))\n' +
+    '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
+  return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot};
+}
+
+function myExportKiCad() {
+  var myOut = myBuildKiCad();
+  myDownload(myOut.file + '.kicad_sch', myOut.text, 'text/plain');
+  setTimeout(function() { myDownload(myOut.file + '.kicad_pro', JSON.stringify({meta:{filename:myOut.file + '.kicad_pro', version:1}}, null, 2), 'application/json'); }, 500);
+  myMsg('Exported a KiCad 8 schematic: ' + myOut.parts + ' parts.\n' +
+    'Two files downloaded: ' + myOut.file + '.kicad_sch and ' + myOut.file + '.kicad_pro. Keep them in the same folder and open the .kicad_pro in KiCad.\n' +
+    'Every connected pin has a short wire and a net label (same label = same net).\n' +
+    'In KiCad: Tools > Assign Footprints, then Tools > Update PCB from Schematic. LCSC numbers are in each part\'s LCSC field.\n' +
+    'Footprints are standard KiCad library names. Still empty, assign them in KiCad: ' + (myOut.noFoot.length ? myOut.noFoot.join(', ') : 'none') + '\n' +
+    'The 0805 LED is numbered cathode = 1, anode = 2 to match KiCad LED footprints.\n' +
+    'Altium Designer: File > Import Wizard > KiCad Design Files. Altium 365 Viewer reads KiCad files too.' +
+    (myOut.warnings.length ? '\n\nWarnings:\n' + myOut.warnings.join('\n') : ''));
 }
 
 function myExportBom() {
