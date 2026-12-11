@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v010</title>
+<title>Software to PCB Bridge v011</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v010</b>
+  <b>Software to PCB Bridge v011</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -560,13 +560,20 @@ function myResetBoard() {
 // tier: Basic = no extra JLCPCB part fee, blank = not checked.
 // check = polarity warning shown in the part window, the export message and the BOM.
 var myPartTypes = {
-  Resistor:{package:'R1206', puuid:'8e9b1be4bcb6420dbd1d09bf04b02792', verified:true, pads:['1', '2'], prefix:'R', pins:['1', '2'], w:5, h:2.5},
-  Capacitor:{package:'', hint:'C1206', prefix:'C', pins:['1', '2'], w:5, h:2.5},
+  Resistor:{package:'R1206', puuid:'8e9b1be4bcb6420dbd1d09bf04b02792', suuid:'efffc24e768b4ae69d39f2edda2e269a', ts:'1586861929', verified:true, pads:['1', '2'], prefix:'R', pins:['1', '2'], w:5, h:2.5},
+  Capacitor:{package:'C1206', puuid:'7bdec8012728462a85919a4d0d033579', suuid:'a39f40cff7f64fcd86eb61f5dfc0bd4f', ts:'1586863230', verified:true, pads:['1', '2'], prefix:'C', pins:['1', '2'], w:5, h:2.5},
+  Tantalum:{package:'CASE-A_3216', puuid:'ce25118ef0b041b8a773e71ca28ae65d', suuid:'a7a0e276dadd4f8097422d2afc2e1b9c', ts:'1586863438', verified:true, pads:['1', '2'], prefix:'C', pins:['+', '-'], w:5, h:2.5, check:'Polarity: pin 1 is + (positive). Matches the EasyEDA symbol, check the board marking before soldering.'},
   LED:{package:'', hint:'LED1206-R-RD', prefix:'LED', pins:['K', 'A'], w:5, h:2.5,
     check:'LED polarity: pin 1 is K (cathode), pin 2 is A (anode). Check that pad 1 of the EasyEDA footprint is the cathode before ordering.'},
+  'LED 0805':{package:'LED0805_BLUE', puuid:'4799ae47897d474280a6e45a4d12ef3d', suuid:'7f9c6d4d878346f99916c580bc848141', ts:'1586867207', verified:true, pads:['1', '2'], prefix:'LED', pins:['A', 'K'], w:3.5, h:2, check:'Polarity: pin 1 is A (anode), pin 2 is K (cathode). Matches the EasyEDA symbol, check the board marking before soldering.'},
   Battery:{package:'', hint:'BAT-TH_CR2032-BS-6-1', prefix:'BT', pins:['+', '-'], w:22, h:18, tht:true,
     check:'Battery polarity: pin 1 is +. Check pad 1 of the EasyEDA footprint before ordering.'},
-  Connector:{package:'', hint:'HDR-1X2/2.54', prefix:'J', pins:['1', '2'], w:5.1, h:2.5, tht:true}
+  'Battery THT':{package:'BAT-TH_BS-2-1', puuid:'25a043cd6bfe4528a121551d6550b565', suuid:'f426025f26228162dab8da65d9abf4e1', ts:'1585225438', verified:true, pads:['1', '2'], prefix:'BT', pins:['+', '-'], w:24, h:20, tht:true, check:'Polarity: pin 1 is +. Matches the EasyEDA symbol, check the board marking before soldering.'},
+  Trimpot:{package:'RES-ADJ-TH_3386P', puuid:'ce6e0cc9b0684cd986edbf86d7075dfd', suuid:'e0b0d01b6e0d44dbab9db0ad79a427bc', ts:'1586914396', verified:true, pads:['1', '2', '3'], prefix:'RP', pins:['1', 'W', '3'], w:9.5, h:9.5, tht:true},
+  Switch:{package:'KEY-SMD_2P-L6.2-W3.6-LS8.0', puuid:'daacbe2eec304950b61eef2efe596556', suuid:'5c1036b53a4146e4841df4ed0a9de8f0', ts:'1586866326', verified:true, pads:['1', '2'], prefix:'SW', pins:['1', '2'], w:6.2, h:3.6},
+  Connector:{package:'', hint:'HDR-1X2/2.54', prefix:'J', pins:['1', '2'], w:5.1, h:2.5, tht:true},
+  'Header 2x2':{package:'HDR-M-2.54_2X2', puuid:'8c011694efe04de7ac0c392bf11240d5', suuid:'0d0a13f4d5e4481aa82dc0293d1aa27e', ts:'1586865518', verified:true, pads:['1', '2', '3', '4'], prefix:'J', pins:['1', '2', '3', '4'], w:5.1, h:5.1, tht:true},
+  'IDC 2x3':{package:'IDC-TH_6P-P2.54_C11214', puuid:'847fe177175048f3817aae6b5949e649', suuid:'25941d0a3007a8365e2032d4278dd8c0', ts:'1585892801', verified:true, pads:['1', '2', '3', '4', '5', '6'], prefix:'J', pins:['1', '2', '3', '4', '5', '6'], w:20, h:9, tht:true}
 };
 
 var myCatalog = [
@@ -590,7 +597,14 @@ var myCatalog = [
   {type:'LED', value:'Green', text:'LED green 1206', lcsc:'C14641', mfr:'KENTO', mpn:'KT-1206G', tier:'', hint:'LED1206-RD'},
   {type:'LED', value:'White', text:'LED white 1206', lcsc:'C71796', mfr:'KENTO', mpn:'KT-1206W', tier:''},
   {type:'Battery', value:'CR2032', text:'Battery holder CR2032 SMD', lcsc:'C70377', mfr:'QIJEY', mpn:'CR2032-BS-6-1', tier:'Extended'},
-  {type:'Connector', value:'1x2', text:'Header 1x2 2.54mm female', lcsc:'C49661', mfr:'BOOMELE', mpn:'2.54-1*2PFemale', tier:''}
+  {type:'Connector', value:'1x2', text:'Header 1x2 2.54mm female', lcsc:'C49661', mfr:'BOOMELE', mpn:'2.54-1*2PFemale', tier:''},
+  {type:'Tantalum', value:'10uF 16V', text:'Tantalum 10uF 16V case A 3216', lcsc:'C7171', mfr:'Kyocera AVX', mpn:'TAJA106K016RNJ', tier:'Basic'},
+  {type:'LED 0805', value:'Blue', text:'LED blue 0805', lcsc:'C108412', mfr:'ARKLED', mpn:'D-B080508B1-KS2', tier:''},
+  {type:'Battery THT', value:'CR2032', text:'Battery holder CR2032 through hole', lcsc:'C70376', mfr:'Q&J', mpn:'BS-2-1', tier:''},
+  {type:'Trimpot', value:'10k', text:'Trimpot 10k 3386P', lcsc:'C116281', mfr:'BOURNS', mpn:'3386P-1-103LF', tier:''},
+  {type:'Switch', value:'Tactile', text:'Tactile switch SMD 6.2x3.6', lcsc:'C118141', mfr:'', mpn:'K2-1107ST-A4SW-06', tier:''},
+  {type:'Header 2x2', value:'2x2', text:'Pin header 2x2 2.54mm male', lcsc:'C66690', mfr:'', mpn:'', tier:''},
+  {type:'IDC 2x3', value:'2x3', text:'IDC box header 2x3 2.54mm', lcsc:'C11214', mfr:'BOOMELE', mpn:'2X3 2.54mm IDC Box', tier:''}
 ];
 
 function myCatalogFind(myCode) {
@@ -632,7 +646,8 @@ function myApplyPart(myC, myItem) {
   myC.value = myItem.value;
   myC.package = myT.package || '';
   myC.puuid = myT.puuid || '';
-  myC.suuid = '';
+  myC.suuid = myT.suuid || '';
+  myC.fpTime = myT.ts || '';
   myC.fpVerified = !!myT.verified;
   myC.fpHint = myItem.hint || myT.hint || '';
   myC.pads = myT.pads || [];
@@ -711,12 +726,29 @@ function myPickPart(myCode) {
 
 var myXiaoPins = ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', '5V', 'GND', '3V3', 'D10/MOSI', 'D9/MISO', 'D8/SCK', 'D7/RX'];
 var myLoraPins = ['VCC', 'GND', 'SCK', 'MISO', 'MOSI', 'NSS', 'RESET', 'BUSY', 'DIO1', 'ANT'];
+function myQ(myX, myY, myCode, myNotes) { return ['', 5, 2.5, myX, myY, myNotes || '', '', '', [], myCode]; }
 var myPrebuilds = [
   {name:'Blank board', w:80, h:60, parts:[], links:[], notes:[]},
   {name:'Coin cell + resistor + LED', w:60, h:40,
     parts:[['Coin cell holder', 22, 18, 14, 20, 'Battery holder', '3V', '', ['+', '-'], 'C70377'], ['Resistor 1k', 5, 2.5, 34, 20, 'Current limiting', '', '', ['1', '2'], 'C4410'], ['LED red', 5, 2.5, 48, 20, 'Indicator LED', '2V, 10mA', '', ['K', 'A'], 'C49018']],
     links:[[0, 1, 'Power', 'VBAT', '+', '1'], [1, 2, 'Digital', 'LED_A', '2', 'A'], [2, 0, 'Ground', 'GND', 'K', '-']],
     notes:[['Keep the loop small', 'Low']]},
+  {name:'First board: button + blue LED (coin cell)', w:50, h:35,
+    parts:[myQ(14, 17, 'C70376', 'Coin cell holder'), myQ(33, 9, 'C118141', 'Press to light'), myQ(33, 25, 'C17901', 'Current limiting'), myQ(44, 17, 'C108412', 'Indicator')],
+    links:[[0, 1, 'Power', 'VBAT', '+', '1'], [1, 2, 'Digital', 'SW_OUT', '2', '1'], [2, 3, 'Digital', 'LED_A', '2', 'A'], [3, 0, 'Ground', 'GND', 'K', '-']],
+    notes:[['A blue LED needs about 3V, so it glows softly on a coin cell. That is expected.', 'Low']]},
+  {name:'First board: trimpot LED dimmer (5V header)', w:50, h:30,
+    parts:[myQ(8, 15, 'C66690', '1 = 5V, 2 = GND, 3 and 4 spare'), myQ(19, 8, 'C7171', 'Bulk cap'), myQ(19, 22, 'C24497', 'Decoupling'), myQ(31, 15, 'C116281', 'Turn to dim'), myQ(43, 9, 'C17957', 'Minimum resistance'), myQ(43, 22, 'C108412', 'Dimmed LED')],
+    links:[[0, 1, 'Power', '5V', '1', '+'], [1, 0, 'Ground', 'GND', '-', '2'], [0, 2, 'Power', '5V', '1', '1'], [2, 0, 'Ground', 'GND', '2', '2'],
+      [0, 3, 'Power', '5V', '1', '1'], [3, 4, 'Analog', 'DIM', 'W', '1'], [4, 5, 'Digital', 'LED_A', '2', 'A'], [5, 0, 'Ground', 'GND', 'K', '2']],
+    notes:[['Tantalum + pin goes to 5V', 'High']]},
+  {name:'First board: 6-pin ISP breakout + reset + power LED', w:60, h:40,
+    parts:[myQ(17, 9, 'C11214', 'AVR ISP: 1 MISO, 2 VCC, 3 SCK, 4 MOSI, 5 RST, 6 GND'), myQ(10, 24, 'C7171', 'Bulk cap'), myQ(22, 24, 'C24497', 'Decoupling'),
+      myQ(37, 9, 'C17902', 'Reset pull-up'), myQ(49, 9, 'C118141', 'Reset button'), myQ(34, 24, 'C4410', 'LED resistor'), myQ(45, 24, 'C108412', 'Power LED'), myQ(52, 32, 'C66690', '1 = VCC, 2 = GND out')],
+    links:[[0, 1, 'Power', 'VCC', '2', '+'], [1, 0, 'Ground', 'GND', '-', '6'], [0, 2, 'Power', 'VCC', '2', '1'], [2, 0, 'Ground', 'GND', '2', '6'],
+      [0, 3, 'Power', 'VCC', '2', '1'], [3, 0, 'Digital', 'RST', '2', '5'], [4, 0, 'Digital', 'RST', '1', '5'], [4, 0, 'Ground', 'GND', '2', '6'],
+      [0, 5, 'Power', 'VCC', '2', '1'], [5, 6, 'Digital', 'LED_A', '2', 'A'], [6, 0, 'Ground', 'GND', 'K', '6'], [0, 7, 'Power', 'VCC', '2', '1'], [7, 0, 'Ground', 'GND', '2', '6']],
+    notes:[['Pin 1 of the IDC box must match the key notch on the cable', 'High']]},
   {name:'LoRa motion node', w:80, h:60,
     parts:[['XIAO ESP32S3', 18, 25, 25, 30, 'Main controller, 3.3V', '3.3V', 'SPI / I2C', myXiaoPins], ['LoRa radio', 16, 18, 55, 18, 'SPI to A, needs antenna connector', '3.3V', 'SPI', myLoraPins],
       ['IMU sensor', 10, 10, 25, 10, 'I2C to A, keep close to A', '3.3V', 'I2C', ['VCC', 'GND', 'SDA', 'SCL', 'INT']], ['Power management', 15, 12, 55, 45, '3.3V regulator, 500mA', '3.3V', '', ['VIN', 'GND', 'VOUT', 'EN']],
@@ -1275,7 +1307,7 @@ function myPinNets(myWarn) {
   return myMap;
 }
 
-var mySmallKinds = ['Resistor', 'Capacitor', 'LED', 'Battery'];
+var mySmallKinds = ['Resistor', 'Capacitor', 'Tantalum', 'LED', 'LED 0805', 'Battery', 'Battery THT', 'Switch'];
 
 function mySymbolSize(myC, myNets) {
   var myLeft = Math.ceil(myC.pins.length / 2), myRight = myC.pins.length - myLeft;
@@ -1361,13 +1393,13 @@ function mySmallGraphics(myP) {
   if (myC.kind === 'Resistor') {
     myOut.push(['R', myX, myY - 4, '', '', 20, 8, '#880000', 1, 0, '#FFFFCC', myNextId(), 0, ''].join('~'));
   }
-  if (myC.kind === 'Capacitor') {
+  if (myC.kind === 'Capacitor' || myC.kind === 'Tantalum') {
     myLine(myPts(myX, myY, myX + 8, myY), 1);
     myLine(myPts(myX + 8, myY - 8, myX + 8, myY + 8), 2);
     myLine(myPts(myX + 12, myY - 8, myX + 12, myY + 8), 2);
     myLine(myPts(myX + 12, myY, myX + 20, myY), 1);
   }
-  if (myC.kind === 'LED') {
+  if (/^LED/.test(myC.kind)) {
     var myAnodeLeft = /^a/i.test(myC.pins[0].name);
     var myBar = myAnodeLeft ? myX + 16 : myX + 4, myBase = myAnodeLeft ? myX + 4 : myX + 16;
     myLine(myPts(myX, myY, myX + 4, myY), 1);
@@ -1375,7 +1407,12 @@ function mySmallGraphics(myP) {
     myLine(myPts(myBar, myY - 8, myBar, myY + 8), 2);
     myLine(myPts(myBase, myY - 8, myBase, myY + 8, myBar, myY, myBase, myY - 8), 1, '#880000');
   }
-  if (myC.kind === 'Battery') {
+  if (myC.kind === 'Switch') {
+    myLine(myPts(myX, myY, myX + 5, myY), 1);
+    myLine(myPts(myX + 5, myY, myX + 15, myY - 6), 1);
+    myLine(myPts(myX + 15, myY, myX + 20, myY), 1);
+  }
+  if (/^Battery/.test(myC.kind)) {
     var myPlusLeft = myC.pins[0].name === '+';
     myLine(myPts(myX, myY, myX + 8, myY), 1);
     myLine(myPts(myX + 12, myY, myX + 20, myY), 1);
@@ -1410,7 +1447,7 @@ function myPartAttrs(myC) {
 function myLibHead(myP) {
   var myC = myP.c, myBound = myC.fpVerified && myC.package && myC.puuid;
   return ['LIB', myP.bx, myP.by, myPartAttrs(myC).join('`') + '`', '', 0, myNextId(), myBound ? myC.puuid : '', myBound ? (myC.suuid || '') : '', 0, '',
-    myC.isBoard ? 'no' : 'yes', myC.isBoard ? 'no' : 'yes'].join('~');
+    myC.isBoard ? 'no' : 'yes', myC.isBoard ? 'no' : 'yes', '', myBound ? (myC.fpTime || '') : '', ''].join('~');
 }
 
 function myPartRec(myP) {
@@ -1423,7 +1460,7 @@ function myPartRec(myP) {
   myC.pins.forEach(function(myPin, myI) {
     var myD = myPinDot(myP, myI);
     var myAnchor = myD.onLeft ? 'start' : 'end';
-    var myNameShown = myS.small ? (myC.kind === 'LED' || myC.kind === 'Battery' ? '1' : '0') : '1';
+    var myNameShown = myS.small ? (/^(LED|Battery|Tantalum)/.test(myC.kind) ? '1' : '0') : '1';
     var myNameX = myS.small ? (myD.onLeft ? myD.x + 2 : myD.x - 2) : (myD.onLeft ? myP.bx + 5 : myP.bx + myS.w - 5);
     var myNameY = myS.small ? myD.y + 11 : myD.y + 3;
     var myNumX = myD.onLeft ? myD.x + 2 : myD.x - 2;
@@ -1734,6 +1771,7 @@ function myApplyEdaInfo(myInfo) {
     myC.package = myInfo.title;
     myC.puuid = myInfo.puuid;
     myC.suuid = myInfo.suuid;
+    myC.fpTime = '';
     myC.fpVerified = true;
     myC.fpHint = '';
     myC.pads = myPads;
@@ -1821,7 +1859,7 @@ function myValidateSchematic(myDoc) {
     if (myType === 'N' && myS.split('~').length < 12) myBad.push('N (net label) record has too few fields');
     if (myType !== 'LIB') return;
     var myParts = myS.split('#@$'), myH = myParts[0].split('~'), myTag = myH[3] ? myH[3].split('`')[0] + '..' : 'LIB';
-    if (myH.length !== 13) myBad.push('LIB header has ' + myH.length + ' fields, EasyEDA documents 13');
+    if (myH.length !== 13 && myH.length !== 16) myBad.push('LIB header has ' + myH.length + ' fields, EasyEDA uses 13 or 16');
     var myAttr = (myH[3] || '').split('`'), myPkg = '';
     for (var myI = 0; myI + 1 < myAttr.length; myI += 2) if (myAttr[myI] === 'package') myPkg = myAttr[myI + 1];
     if (myAttr[0] === 'package' && !myAttr[1]) myBad.push('LIB has an empty package value');
