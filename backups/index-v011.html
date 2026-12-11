@@ -1,0 +1,2658 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Software to PCB Bridge v011</title>
+<style>
+body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
+#myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.myPanel{overflow:auto;padding:8px;background:#252526}
+#myView{position:relative;overflow:hidden}
+#myStatus{grid-column:1/4;background:#007acc;color:#fff;padding:4px 8px}
+button{cursor:pointer}
+input,select,textarea{width:100%;box-sizing:border-box;margin:2px 0 6px;background:#3c3c3c;color:#eee;border:1px solid #555}
+input[type=checkbox]{width:auto}
+h4{margin:10px 0 4px;color:#7fd}
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #444;padding:2px 4px;text-align:left}
+pre{white-space:pre-wrap;margin:0}
+</style>
+</head>
+<body onresize="myResize()">
+
+<div id="myBar">
+  <b>Software to PCB Bridge v011</b>
+  <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
+  <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
+  Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
+  <select id="myAddPart" style="width:auto"></select>
+  <button onclick="myAddCatalogPart()" title="Adds a standard 1206 part with its EasyEDA footprint and LCSC number">Add Part</button>
+  <button onclick="document.getElementById('myFile').click()">Import JSON</button>
+  <button onclick="myExportEasyEda()" title="Schematic for EasyEDA Standard: File > Open > EasyEDA Source">Export EasyEDA schematic</button>
+  <button onclick="myExportBom()" title="JLCPCB BOM file: Comment, Designator, Footprint, LCSC Part #">BOM (CSV)</button>
+  <button onclick="myCheckStock()" title="Asks jlcsearch.tscircuit.com if the LCSC parts are in stock">Check stock</button>
+  <button onclick="mySaveProject()" title="Everything this page knows (positions, rotations, types). Import JSON reads it back exactly.">Save Project</button>
+  <button onclick="myDownload('handoff-report.md', myMakeReport(), 'text/markdown')">Handoff Report</button>
+  <button onclick="myRoundTrip()">Round-Trip Test</button>
+  <button onclick="myFit()">Fit Camera</button>
+  <button onclick="myResetBoard()">Reset</button>
+  <input id="myFile" type="file" accept=".json,application/json" style="display:none" onchange="myImport(event)">
+</div>
+
+<div class="myPanel">
+  <h4>Board (mm)</h4>
+  Width <input id="myW" type="number" onchange="myBoardSize()">
+  Height <input id="myH" type="number" onchange="myBoardSize()">
+  Thickness <input id="myT" type="number" step="0.1" onchange="myBoardSize()">
+  <button onclick="mySelectBoard()" title="The main board is a component with its own pins">Main board pins...</button>
+  <label><input type="checkbox" checked onclick="myToggle('comps')"> Components</label>
+  <label><input type="checkbox" checked onclick="myToggle('conns')"> Connections</label>
+  <label><input type="checkbox" checked onclick="myToggle('imp')"> Imported copper</label>
+  <label><input type="checkbox" checked onclick="myToggle('pins')"> Pin numbers</label>
+
+  <h4>Add Connection</h4>
+  From <select id="myFrom" onchange="myFillPins()"></select>
+  From pin <select id="myFromPin"></select>
+  To <select id="myTo" onchange="myFillPins()"></select>
+  To pin <select id="myToPin"></select>
+  Type <select id="myType"></select>
+  Signal name <input id="mySignal">
+  Notes <input id="myConnNotes">
+  <button onclick="myAddConnection()">Add Connection</button>
+  <div id="myConnList"></div>
+
+  <h4>Requirements</h4>
+  <input id="myNoteText" placeholder="e.g. C must be close to A">
+  <select id="myNotePri"><option>High</option><option selected>Medium</option><option>Low</option></select>
+  <button onclick="myAddNote()">Add Requirement</button>
+  <div id="myNoteList"></div>
+
+  <h4>Component Legend</h4>
+  <div id="myLegend"></div>
+</div>
+
+<div id="myView" oncontextmenu="myContext(event)" onpointerleave="myHideTip()" onpointermove="myMove(event)" onpointerup="myUp(event)">
+  <div id="myTip" style="display:none;position:absolute;pointer-events:none;background:rgba(0,0,0,0.85);color:#fff;padding:3px 7px;border-radius:3px;z-index:6;max-width:320px"></div>
+  <div id="myWin" style="display:none;position:absolute;top:8px;right:8px;width:260px;max-height:90%;overflow:auto;background:#2d2d30;border:1px solid #888;padding:8px;z-index:5">
+    <div style="display:flex;justify-content:space-between;cursor:move" title="Drag to move" onpointerdown="myWinDragStart(event)"><b id="myWinTitle"></b><button onclick="myCloseWin()">x</button></div>
+    <div id="myWinBody"></div>
+  </div>
+</div>
+
+<div class="myPanel">
+  <h4>LLM commands</h4>
+  <textarea id="myLlmText" rows="8" placeholder="Paste the JSON commands from your LLM here, then press Send"></textarea>
+  <button onclick="myLlmSend()">Send</button>
+  <button onclick="myLlmUndo()">Undo Send</button>
+  <button onclick="myLlmCopyState()">Copy board state</button>
+  <button onclick="myLoadPrompt()" title="Puts llm-prompt-prep.txt in the box above and copies it, so you can paste it to an LLM">Load LLM prompt</button>
+  <h4>EasyEDA part data (real footprints)</h4>
+  <div style="font-size:12px;color:#aaa">Gets the real footprint name and UUID for parts with an LCSC number. If the browser blocks the automatic request, open the link shown in Messages, copy the page text and paste it here.</div>
+  <textarea id="myEdaText" rows="3" placeholder="Paste text from https://easyeda.com/api/products/C17902/components here"></textarea>
+  <button onclick="myGetFootprints()" title="Asks easyeda.com for the footprint of every part with an LCSC number">Get footprints</button>
+  <button onclick="myApplyPasted()">Apply pasted data</button>
+  <h4>Messages</h4>
+  <pre id="myMsg">Drag blocks on the board. Click a block to edit it.</pre>
+  <h4>Import Report</h4>
+  <div id="myReport">Nothing imported yet.</div>
+</div>
+
+<div id="myStatus"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+var myUnit = 0.254; // one EasyEDA Standard unit in mm (verify against a real file)
+var myTypeColors = {Power:0xff3333, Ground:0x999999, Digital:0x33cc33, Analog:0xffaa00, SPI:0x3399ff, I2C:0xcc66ff, UART:0x00cccc, USB:0xffff00, CAN:0xff66aa, Other:0xffffff};
+var mySelected = null;
+var myPadSel = null;
+var myToPick = null;
+var myNodeDrag = null;
+var myPinMove = null;
+var myWire = null;
+var myUndoText = '';
+var myDragId = null;
+var myDragOffset = {x:0, y:0};
+var myShow = {comps:true, conns:true, imp:true, pins:true};
+
+function myNewBoard() {
+  return {name:'My PCB Concept', width:80, height:60, thickness:1.6, originX:4000, originY:3000,
+    components:[{id:0, label:'BRD', name:'Main board', isBoard:true, w:80, h:60, x:40, y:30, rot:0, notes:'', voltage:'', protocol:'', pins:[]}], connections:[], notes:[], rawShapes:[], imported:{tracks:[], pads:[]},
+    stats:null, nextId:1, hasOutline:false, originalDoc:null};
+}
+var myBoard = myNewBoard();
+
+// ---------- three.js setup ----------
+var myScene = new THREE.Scene();
+myScene.background = new THREE.Color(0x1e1e1e);
+var myCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
+var myRenderer = new THREE.WebGLRenderer({antialias:true});
+document.getElementById('myView').appendChild(myRenderer.domElement);
+var myControls = new THREE.OrbitControls(myCamera, myRenderer.domElement);
+myScene.add(new THREE.AmbientLight(0xffffff, 0.6));
+var myLight = new THREE.DirectionalLight(0xffffff, 0.8);
+myLight.position.set(30, 80, 40);
+myScene.add(myLight);
+
+var myBoardGroup = new THREE.Group();
+var myComponentsGroup = new THREE.Group();
+var myLabelsGroup = new THREE.Group();
+var myConnectionsGroup = new THREE.Group();
+var myImportedGroup = new THREE.Group();
+var myPinLabelsGroup = new THREE.Group();
+var myTempGroup = new THREE.Group();
+var myAllGroups = [myBoardGroup, myComponentsGroup, myLabelsGroup, myConnectionsGroup, myImportedGroup, myPinLabelsGroup, myTempGroup];
+myAllGroups.forEach(function(myG) { myScene.add(myG); });
+
+var myRaycaster = new THREE.Raycaster();
+myRaycaster.params.Line.threshold = 0.8;
+var myMouse = new THREE.Vector2();
+var myPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
+var myPlaneNode = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.9);
+
+function myResize() {
+  var myView = document.getElementById('myView');
+  myRenderer.setSize(myView.clientWidth, myView.clientHeight);
+  myCamera.aspect = myView.clientWidth / myView.clientHeight;
+  myCamera.updateProjectionMatrix();
+}
+
+function myFit() {
+  var myBig = Math.max(myBoard.width, myBoard.height);
+  myCamera.position.set(0, myBig * 1.1, myBig * 0.8);
+  myControls.target.set(0, 0, 0);
+  myControls.update();
+}
+
+function myAnimate() {
+  requestAnimationFrame(myAnimate);
+  myControls.update();
+  myRenderer.render(myScene, myCamera);
+}
+
+function myClear(myGroup) {
+  while (myGroup.children.length) {
+    var myObj = myGroup.children[0];
+    myGroup.remove(myObj);
+    if (myObj.geometry) myObj.geometry.dispose();
+    if (myObj.material) {
+      if (myObj.material.map && !myObj.material.map.myKeep) myObj.material.map.dispose();
+      myObj.material.dispose();
+    }
+  }
+}
+
+function myMakeLabel(myText) {
+  var myCanvas = document.createElement('canvas');
+  myCanvas.width = 128;
+  myCanvas.height = 64;
+  var myCtx = myCanvas.getContext('2d');
+  myCtx.fillStyle = 'rgba(0,0,0,0.6)';
+  myCtx.fillRect(0, 0, 128, 64);
+  myCtx.fillStyle = '#fff';
+  myCtx.font = 'bold 44px sans-serif';
+  myCtx.textAlign = 'center';
+  myCtx.textBaseline = 'middle';
+  myCtx.fillText(myText, 64, 34);
+  var mySprite = new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(myCanvas)}));
+  mySprite.scale.set(5, 2.5, 1);
+  return mySprite;
+}
+
+var myPinTextures = {};
+function myPinLabel(myNum) {
+  if (!myPinTextures[myNum]) {
+    var myCanvas = document.createElement('canvas');
+    myCanvas.width = 64;
+    myCanvas.height = 32;
+    var myCtx = myCanvas.getContext('2d');
+    myCtx.fillStyle = myNum === 1 ? '#cc0000' : 'rgba(0,0,0,0.6)';
+    myCtx.fillRect(0, 0, 64, 32);
+    myCtx.fillStyle = '#fff';
+    myCtx.font = 'bold 24px sans-serif';
+    myCtx.textAlign = 'center';
+    myCtx.textBaseline = 'middle';
+    myCtx.fillText(String(myNum), 32, 17);
+    myPinTextures[myNum] = new THREE.CanvasTexture(myCanvas);
+    myPinTextures[myNum].myKeep = true;
+  }
+  var mySprite = new THREE.Sprite(new THREE.SpriteMaterial({map:myPinTextures[myNum], depthTest:false}));
+  mySprite.scale.set(3, 1.5, 1);
+  mySprite.renderOrder = 5;
+  return mySprite;
+}
+
+function mySilkTexture(myC, mySel) {
+  var myCanvas = document.createElement('canvas');
+  myCanvas.width = 1024;
+  myCanvas.height = Math.max(32, Math.min(1024, Math.round(1024 * myC.h / myC.w)));
+  var myCtx = myCanvas.getContext('2d');
+  if (mySel) { myCtx.fillStyle = 'rgba(139,90,43,0.45)'; myCtx.fillRect(0, 0, myCanvas.width, myCanvas.height); }
+  var myLines = String(myC.label).split('\n');
+  var mySize = Math.min(myCanvas.height / myLines.length * 0.8, 400);
+  myCtx.font = 'bold ' + mySize + 'px sans-serif';
+  var myWidest = Math.max.apply(null, myLines.map(function(myL) { return myCtx.measureText(myL).width; }));
+  if (myWidest > myCanvas.width * 0.95) {
+    mySize = mySize * myCanvas.width * 0.95 / myWidest;
+    myCtx.font = 'bold ' + mySize + 'px sans-serif';
+  }
+  myCtx.fillStyle = myColorOf(myC);
+  myCtx.textAlign = 'center';
+  myCtx.textBaseline = 'middle';
+  myLines.forEach(function(myL, myI) { myCtx.fillText(myL, myCanvas.width / 2, myCanvas.height * (myI + 0.5) / myLines.length); });
+  return new THREE.CanvasTexture(myCanvas);
+}
+
+function myBuild3d() {
+  mySyncBoard();
+  myAllGroups.forEach(myClear);
+  var myW = myBoard.width, myH = myBoard.height, myT = myBoard.thickness;
+
+  var myBoardMesh = new THREE.Mesh(new THREE.BoxGeometry(myW, myT, myH), new THREE.MeshStandardMaterial({color:0x0b5d2a}));
+  myBoardMesh.position.y = -myT / 2;
+  myBoardGroup.add(myBoardMesh);
+  var myGridSize = Math.ceil(Math.max(myW, myH) / 10) * 10;
+  var myGrid = new THREE.GridHelper(myGridSize, myGridSize / 10, 0x88aa88, 0x226644);
+  myGrid.position.y = 0.02;
+  myBoardGroup.add(myGrid);
+
+  myBoard.imported.tracks.forEach(function(myTrack) {
+    var myPoints = myTrack.pts.map(function(myP) { return new THREE.Vector3(myP[0] - myW / 2, 0.05, myP[1] - myH / 2); });
+    var myColor = myTrack.layer == 1 ? 0xd4a017 : 0x4488ff;
+    myImportedGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(myPoints), new THREE.LineBasicMaterial({color:myColor})));
+  });
+  myBoard.imported.pads.forEach(function(myPad, myPadIndex) {
+    var myMesh = new THREE.Mesh(new THREE.BoxGeometry(myPad.w, 0.1, myPad.h), new THREE.MeshStandardMaterial({color:0xd4a017}));
+    myMesh.position.set(myPad.x - myW / 2, 0.06, myPad.y - myH / 2);
+    myMesh.userData.pad = myPadIndex;
+    myImportedGroup.add(myMesh);
+  });
+
+  var myUsed = {};
+  myBoard.connections.forEach(function(myK) {
+    ['from', 'to'].forEach(function(mySide) {
+      if (myK[mySide + 'Pin'] != null) myUsed[myK[mySide] + ':' + myK[mySide + 'Pin']] = true;
+    });
+  });
+  myBoard.components.forEach(function(myC) {
+    var myX = myC.x - myW / 2, myZ = myC.y - myH / 2;
+    var mySel = myC.id === mySelected;
+    if (myIsSilk(myC)) {
+      var mySilk = new THREE.Mesh(new THREE.PlaneGeometry(myC.w, myC.h), new THREE.MeshBasicMaterial({map:mySilkTexture(myC, mySel), transparent:true, depthWrite:false, side:THREE.DoubleSide}));
+      mySilk.rotation.set(-Math.PI / 2, -myC.rot * Math.PI / 180, 0, 'YXZ');
+      mySilk.position.set(myX, 0.08, myZ);
+      mySilk.userData.id = myC.id;
+      myComponentsGroup.add(mySilk);
+      return;
+    }
+    if (!myC.isBoard) {
+      var myColor = mySel ? 0x8b5a2b : (myC.id === myToPick ? 0x2e8b57 : myColorOf(myC));
+      var myMesh = new THREE.Mesh(new THREE.BoxGeometry(myC.w, 1.5, myC.h), new THREE.MeshStandardMaterial({color:myColor}));
+      myMesh.position.set(myX, 0.75, myZ);
+      myMesh.rotation.y = -myC.rot * Math.PI / 180;
+      myMesh.userData.id = myC.id;
+      myComponentsGroup.add(myMesh);
+      var myLabel = myMakeLabel(myC.label);
+      myLabel.position.set(myX, 3, myZ);
+      myLabelsGroup.add(myLabel);
+    }
+    var myPadY = myC.isBoard ? 0.12 : 1.55;
+    myC.pins.forEach(function(myPin, myIdx) {
+      var myPos = myPadPos(myC, myIdx);
+      var myPadColor = myUsed[myC.id + ':' + myIdx] ? 0xffd700 : 0x999999;
+      // SMD pin = square pad, THT pin = round pad with a dark hole
+      var myGeo = myPin.tht ? new THREE.CylinderGeometry(1, 1, 0.3, 20) : new THREE.BoxGeometry(1.5, 0.3, 1.5);
+      var myPadMesh = new THREE.Mesh(myGeo, new THREE.MeshStandardMaterial({color:myPadColor}));
+      myPadMesh.position.set(myPos.x - myW / 2, myPadY, myPos.y - myH / 2);
+      myPadMesh.rotation.y = -myC.rot * Math.PI / 180;
+      myPadMesh.userData.id = myC.id;
+      myPadMesh.userData.pin = myIdx;
+      myComponentsGroup.add(myPadMesh);
+      if (myPin.tht) {
+        var myHole = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.34, 16), new THREE.MeshBasicMaterial({color:0x000000}));
+        myHole.position.set(myPos.x - myW / 2, myPadY + 0.02, myPos.y - myH / 2);
+        myHole.userData.id = myC.id;
+        myHole.userData.pin = myIdx;
+        myComponentsGroup.add(myHole);
+      }
+      var myLabelPos = myPadPos(myC, myIdx, 2.6);
+      var myPinSprite = myPinLabel(myIdx + 1);
+      myPinSprite.position.set(myLabelPos.x - myW / 2, 2.2, myLabelPos.y - myH / 2);
+      myPinLabelsGroup.add(myPinSprite);
+    });
+  });
+
+  myBoard.connections.forEach(function(myK) {
+    if (!myGet(myK.from) || !myGet(myK.to)) return;
+    var myA = myEndPos(myK, 'from'), myB = myEndPos(myK, 'to');
+    var myWps = myK.waypoints || [];
+    var myPoints = [myA].concat(myWps, [myB]).map(function(myP) { return new THREE.Vector3(myP.x - myW / 2, 1.9, myP.y - myH / 2); });
+    var myLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(myPoints), new THREE.LineBasicMaterial({color:myTypeColors[myK.type] || 0xffffff}));
+    myLine.userData.conn = myK.id;
+    myConnectionsGroup.add(myLine);
+    myWps.forEach(function(myWp, myWi) {
+      var myNode = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 8), new THREE.MeshStandardMaterial({color:0xffffff}));
+      myNode.position.set(myWp.x - myW / 2, 1.9, myWp.y - myH / 2);
+      myNode.userData.conn = myK.id;
+      myNode.userData.node = myWi;
+      myConnectionsGroup.add(myNode);
+    });
+  });
+
+  myComponentsGroup.visible = myShow.comps;
+  myLabelsGroup.visible = myShow.comps;
+  myConnectionsGroup.visible = myShow.conns;
+  myImportedGroup.visible = myShow.imp;
+  myPinLabelsGroup.visible = myShow.pins;
+}
+
+function myToggle(myKey) {
+  myShow[myKey] = !myShow[myKey];
+  myBuild3d();
+}
+
+// ---------- model helpers ----------
+function myEsc(myText) {
+  return String(myText).replace(/[&<>"]/g, function(myCh) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[myCh]; });
+}
+
+function myGet(myId) {
+  return myBoard.components.find(function(myC) { return myC.id === myId; });
+}
+
+function myLabelOf(myId) {
+  var myC = myGet(myId);
+  return myC ? myC.label : '?';
+}
+
+function myNextLabel() {
+  var myIndex = 0;
+  while (true) {
+    var myN = myIndex + 1, myText = '';
+    while (myN > 0) {
+      myText = String.fromCharCode(65 + (myN - 1) % 26) + myText;
+      myN = Math.floor((myN - 1) / 26);
+    }
+    if (!myBoard.components.some(function(myC) { return myC.label === myText; })) return myText;
+    myIndex++;
+  }
+}
+
+function myMakePins(myArg) {
+  var myList = [];
+  if (Array.isArray(myArg)) {
+    myList = myArg.map(function(myN, myI) {
+      if (myN && typeof myN === 'object') {
+        var myP = {name:String(myN.name === undefined ? myI + 1 : myN.name), tht:!!myN.tht};
+        if (myN.x !== undefined && myN.y !== undefined) { myP.moved = true; myP.lx = +myN.x; myP.ly = +myN.y; }
+        return myP;
+      }
+      return {name:String(myN), tht:false};
+    });
+  } else {
+    var myCount = typeof myArg === 'number' ? myArg : 2;
+    for (var myI = 1; myI <= myCount; myI++) myList.push({name:String(myI), tht:false});
+  }
+  return myList;
+}
+
+function myEnsurePins(myC) {
+  if (!Array.isArray(myC.pins)) myC.pins = myMakePins(2);
+}
+
+function myPinIndex(myC, myName) {
+  var myIdx = myC.pins.findIndex(function(myP) { return myP.name === myName; });
+  return myIdx < 0 ? null : myIdx;
+}
+
+// a component with no pins is silkscreen text (it lies flat on the board). The main board is never silkscreen.
+function myIsSilk(myC) { return !myC.isBoard && myC.pins.length === 0; }
+function myColorOf(myC) { return myC.color || (myIsSilk(myC) ? '#33cc33' : '#3a6ea5'); }
+function myHasParts() { return myBoard.components.some(function(myC) { return !myC.isBoard || myC.pins.length > 0; }); }
+
+// the main board is component id 0, so it can have pins like any other part
+function mySyncBoard(myB) {
+  myB = myB || myBoard;
+  myB.components.forEach(function(myC) {
+    if (myC.isBoard) { myC.w = myB.width; myC.h = myB.height; myC.x = myB.width / 2; myC.y = myB.height / 2; myC.rot = 0; }
+  });
+}
+
+function myEnsureBoardComp(myB) {
+  if (!myB.components.some(function(myC) { return myC.isBoard; })) {
+    myB.components.unshift({id:0, label:'BRD', name:'Main board', isBoard:true, w:myB.width, h:myB.height, x:myB.width / 2, y:myB.height / 2, rot:0, notes:'', voltage:'', protocol:'', pins:[]});
+  }
+  mySyncBoard(myB);
+}
+
+function mySelectBoard() {
+  mySelected = 0;
+  myPadSel = null;
+  myRefresh();
+}
+
+// a pin location in the component's own coordinates (mm from its centre, before rotation).
+// Pins are numbered from 1: down the left side first, then down the right side, unless the pin was moved by hand.
+function myPinLocal(myC, myIdx) {
+  var myPin = myC.pins[myIdx];
+  if (myPin.moved) return {x:myPin.lx, y:myPin.ly};
+  var myN = myC.pins.length, myLeft = Math.ceil(myN / 2);
+  var myOnLeft = myIdx < myLeft;
+  var mySideCount = myOnLeft ? myLeft : myN - myLeft;
+  var mySideIdx = myOnLeft ? myIdx : myIdx - myLeft;
+  return {x:(myOnLeft ? -1 : 1) * (myC.w / 2 - 0.8), y:-myC.h / 2 + myC.h * (mySideIdx + 0.5) / mySideCount};
+}
+
+function myPadPos(myC, myIdx, myExtra) {
+  var myL = myPinLocal(myC, myIdx), myLx = myL.x, myLy = myL.y;
+  if (myExtra) {
+    if (Math.abs(myLx) / myC.w >= Math.abs(myLy) / myC.h) myLx += (myLx < 0 ? -1 : 1) * myExtra;
+    else myLy += (myLy < 0 ? -1 : 1) * myExtra;
+  }
+  var myA = myC.rot * Math.PI / 180;
+  return {x:myC.x + myLx * Math.cos(myA) - myLy * Math.sin(myA), y:myC.y + myLx * Math.sin(myA) + myLy * Math.cos(myA)};
+}
+
+// where a connection attaches: the pin pad if a pin is chosen, otherwise the component centre
+function myEndPos(myK, mySide) {
+  var myC = myGet(myK[mySide]), myIdx = myK[mySide + 'Pin'];
+  if (myIdx != null && myC.pins[myIdx]) return myPadPos(myC, myIdx);
+  return {x:myC.x, y:myC.y};
+}
+
+function myEndName(myK, mySide) {
+  var myC = myGet(myK[mySide]), myIdx = myK[mySide + 'Pin'];
+  return myLabelOf(myK[mySide]) + ((myIdx != null && myC && myC.pins[myIdx]) ? '.' + myC.pins[myIdx].name : '');
+}
+
+function myNewComponent(myName, myW, myH, myX, myY, myNotes, myVoltage, myProtocol, myPins) {
+  var myComp = {id:myBoard.nextId++, label:myNextLabel(), name:myName, w:myW, h:myH, x:myX, y:myY, rot:0,
+    notes:myNotes || '', voltage:myVoltage || '', protocol:myProtocol || '', pins:myMakePins(myPins === undefined ? 4 : myPins)};
+  myBoard.components.push(myComp);
+  return myComp;
+}
+
+function myAddComponent() {
+  var myComp = myNewComponent('New part', 12, 12, myBoard.width / 2, myBoard.height / 2);
+  mySelected = myComp.id;
+  myRefresh();
+}
+
+function myFillPins() {
+  [['myFrom', 'myFromPin'], ['myTo', 'myToPin']].forEach(function(myPair) {
+    var myC = myGet(+document.getElementById(myPair[0]).value);
+    var myEl = document.getElementById(myPair[1]);
+    var myOld = myEl.value;
+    myEl.innerHTML = '<option value="">(any pin)</option>' + (myC ? myC.pins.map(function(myP, myI) {
+      return '<option value="' + myI + '">' + (myI + 1) + ': ' + myEsc(myP.name) + '</option>';
+    }).join('') : '');
+    if (myOld !== '' && myC && myC.pins[+myOld]) myEl.value = myOld;
+  });
+}
+
+function myMakeConnection(myFrom, myFromPin, myTo, myToPin, myType, mySignal, myNotes, myWaypoints) {
+  var myK = {id:myBoard.nextId++, from:myFrom, to:myTo, type:myType, signal:mySignal, notes:myNotes || '', fromPin:myFromPin, toPin:myToPin, waypoints:myWaypoints || []};
+  myBoard.connections.push(myK);
+  return myK;
+}
+
+function myAddConnection() {
+  var myFrom = +document.getElementById('myFrom').value;
+  var myTo = +document.getElementById('myTo').value;
+  if (!myGet(myFrom) || !myGet(myTo) || myFrom === myTo) {
+    myMsg('Click a component for From, then shift-click another for To (or use the lists).');
+    return;
+  }
+  var myType = document.getElementById('myType').value;
+  var mySignal = document.getElementById('mySignal').value || myType;
+  var myFromPin = document.getElementById('myFromPin').value, myToPin = document.getElementById('myToPin').value;
+  myMakeConnection(myFrom, myFromPin === '' ? null : +myFromPin, myTo, myToPin === '' ? null : +myToPin, myType, mySignal, document.getElementById('myConnNotes').value, []);
+  myToPick = null;
+  myRefresh();
+}
+
+function myDelConn(myId) {
+  myBoard.connections = myBoard.connections.filter(function(myK) { return myK.id !== myId; });
+  myRefresh();
+}
+
+function myAddNote() {
+  var myText = document.getElementById('myNoteText').value;
+  if (!myText) return;
+  myBoard.notes.push({text:myText, pri:document.getElementById('myNotePri').value});
+  document.getElementById('myNoteText').value = '';
+  myRefresh();
+}
+
+function myDelNote(myIndex) {
+  myBoard.notes.splice(myIndex, 1);
+  myRefresh();
+}
+
+function myDelComp(myId) {
+  if (myId === 0) return;
+  myBoard.components = myBoard.components.filter(function(myC) { return myC.id !== myId; });
+  myBoard.connections = myBoard.connections.filter(function(myK) { return myK.from !== myId && myK.to !== myId; });
+  mySelected = null;
+  myRefresh();
+}
+
+function myBoardSize() {
+  myBoard.width = +document.getElementById('myW').value || 80;
+  myBoard.height = +document.getElementById('myH').value || 60;
+  myBoard.thickness = +document.getElementById('myT').value || 1.6;
+  myRefresh();
+}
+
+function myResetBoard() {
+  myBoard = myNewBoard();
+  mySelected = null;
+  document.getElementById('myReport').innerHTML = 'Nothing imported yet.';
+  myFit();
+  myRefresh();
+}
+
+// ---------- real parts: EasyEDA footprint + LCSC number ----------
+// Standard 1206 parts, large enough to hand place and for the Voltera V-One.
+// package + puuid = real EasyEDA footprint name and footprint UUID. They are only filled in where they came from
+// EasyEDA's own API data (R1206 from the record of LCSC part C5127775, pads 1 and 2).
+// hint = a footprint name seen in EasyEDA projects but NOT verified, so it is never written to the file.
+// tier: Basic = no extra JLCPCB part fee, blank = not checked.
+// check = polarity warning shown in the part window, the export message and the BOM.
+var myPartTypes = {
+  Resistor:{package:'R1206', puuid:'8e9b1be4bcb6420dbd1d09bf04b02792', suuid:'efffc24e768b4ae69d39f2edda2e269a', ts:'1586861929', verified:true, pads:['1', '2'], prefix:'R', pins:['1', '2'], w:5, h:2.5},
+  Capacitor:{package:'C1206', puuid:'7bdec8012728462a85919a4d0d033579', suuid:'a39f40cff7f64fcd86eb61f5dfc0bd4f', ts:'1586863230', verified:true, pads:['1', '2'], prefix:'C', pins:['1', '2'], w:5, h:2.5},
+  Tantalum:{package:'CASE-A_3216', puuid:'ce25118ef0b041b8a773e71ca28ae65d', suuid:'a7a0e276dadd4f8097422d2afc2e1b9c', ts:'1586863438', verified:true, pads:['1', '2'], prefix:'C', pins:['+', '-'], w:5, h:2.5, check:'Polarity: pin 1 is + (positive). Matches the EasyEDA symbol, check the board marking before soldering.'},
+  LED:{package:'', hint:'LED1206-R-RD', prefix:'LED', pins:['K', 'A'], w:5, h:2.5,
+    check:'LED polarity: pin 1 is K (cathode), pin 2 is A (anode). Check that pad 1 of the EasyEDA footprint is the cathode before ordering.'},
+  'LED 0805':{package:'LED0805_BLUE', puuid:'4799ae47897d474280a6e45a4d12ef3d', suuid:'7f9c6d4d878346f99916c580bc848141', ts:'1586867207', verified:true, pads:['1', '2'], prefix:'LED', pins:['A', 'K'], w:3.5, h:2, check:'Polarity: pin 1 is A (anode), pin 2 is K (cathode). Matches the EasyEDA symbol, check the board marking before soldering.'},
+  Battery:{package:'', hint:'BAT-TH_CR2032-BS-6-1', prefix:'BT', pins:['+', '-'], w:22, h:18, tht:true,
+    check:'Battery polarity: pin 1 is +. Check pad 1 of the EasyEDA footprint before ordering.'},
+  'Battery THT':{package:'BAT-TH_BS-2-1', puuid:'25a043cd6bfe4528a121551d6550b565', suuid:'f426025f26228162dab8da65d9abf4e1', ts:'1585225438', verified:true, pads:['1', '2'], prefix:'BT', pins:['+', '-'], w:24, h:20, tht:true, check:'Polarity: pin 1 is +. Matches the EasyEDA symbol, check the board marking before soldering.'},
+  Trimpot:{package:'RES-ADJ-TH_3386P', puuid:'ce6e0cc9b0684cd986edbf86d7075dfd', suuid:'e0b0d01b6e0d44dbab9db0ad79a427bc', ts:'1586914396', verified:true, pads:['1', '2', '3'], prefix:'RP', pins:['1', 'W', '3'], w:9.5, h:9.5, tht:true},
+  Switch:{package:'KEY-SMD_2P-L6.2-W3.6-LS8.0', puuid:'daacbe2eec304950b61eef2efe596556', suuid:'5c1036b53a4146e4841df4ed0a9de8f0', ts:'1586866326', verified:true, pads:['1', '2'], prefix:'SW', pins:['1', '2'], w:6.2, h:3.6},
+  Connector:{package:'', hint:'HDR-1X2/2.54', prefix:'J', pins:['1', '2'], w:5.1, h:2.5, tht:true},
+  'Header 2x2':{package:'HDR-M-2.54_2X2', puuid:'8c011694efe04de7ac0c392bf11240d5', suuid:'0d0a13f4d5e4481aa82dc0293d1aa27e', ts:'1586865518', verified:true, pads:['1', '2', '3', '4'], prefix:'J', pins:['1', '2', '3', '4'], w:5.1, h:5.1, tht:true},
+  'IDC 2x3':{package:'IDC-TH_6P-P2.54_C11214', puuid:'847fe177175048f3817aae6b5949e649', suuid:'25941d0a3007a8365e2032d4278dd8c0', ts:'1585892801', verified:true, pads:['1', '2', '3', '4', '5', '6'], prefix:'J', pins:['1', '2', '3', '4', '5', '6'], w:20, h:9, tht:true}
+};
+
+var myCatalog = [
+  {type:'Resistor', value:'0', text:'Resistor 0 ohm jumper 1206', lcsc:'C17888', mfr:'UNI-ROYAL', mpn:'1206W4F0000T5E', tier:'Basic'},
+  {type:'Resistor', value:'100', text:'Resistor 100 ohm 1% 1206', lcsc:'C17901', mfr:'UNI-ROYAL', mpn:'1206W4F1000T5E', tier:''},
+  {type:'Resistor', value:'220', text:'Resistor 220 ohm 1% 1206', lcsc:'C17957', mfr:'UNI-ROYAL', mpn:'1206W4F2200T5E', tier:''},
+  {type:'Resistor', value:'330', text:'Resistor 330 ohm 5% 1206', lcsc:'C25374', mfr:'UNI-ROYAL', mpn:'1206W4J0331T5E', tier:''},
+  {type:'Resistor', value:'1k', text:'Resistor 1k 1% 1206', lcsc:'C4410', mfr:'UNI-ROYAL', mpn:'1206W4F1001T5E', tier:'Basic'},
+  {type:'Resistor', value:'2.2k', text:'Resistor 2.2k 1% 1206', lcsc:'C17948', mfr:'UNI-ROYAL', mpn:'1206W4F2201T5E', tier:'Extended'},
+  {type:'Resistor', value:'3.3k', text:'Resistor 3.3k 5% 1206', lcsc:'C304891', mfr:'FH', mpn:'RS-06K332JT', tier:''},
+  {type:'Resistor', value:'10k', text:'Resistor 10k 1% 1206', lcsc:'C17902', mfr:'UNI-ROYAL', mpn:'1206W4F1002T5E', tier:'Basic'},
+  {type:'Resistor', value:'100k', text:'Resistor 100k 1% 1206', lcsc:'C17900', mfr:'UNI-ROYAL', mpn:'1206W4F1003T5E', tier:'Basic'},
+  {type:'Resistor', value:'1M', text:'Resistor 1M 1% 1206', lcsc:'C17927', mfr:'UNI-ROYAL', mpn:'1206W4F1004T5E', tier:'Basic'},
+  {type:'Capacitor', value:'100nF', text:'Capacitor 100nF 50V X7R 1206', lcsc:'C24497', mfr:'Samsung', mpn:'CL31B104KBCNNNC', tier:'Basic'},
+  {type:'Capacitor', value:'470nF', text:'Capacitor 470nF X7R 1206', lcsc:'C346241', mfr:'Samsung', mpn:'CL31B474KAFNNNE', tier:''},
+  {type:'Capacitor', value:'1uF', text:'Capacitor 1uF 50V X7R 1206', lcsc:'C1848', mfr:'Samsung', mpn:'CL31B105KBHNNNE', tier:''},
+  {type:'Capacitor', value:'4.7uF', text:'Capacitor 4.7uF 25V X5R 1206', lcsc:'C11044', mfr:'Samsung', mpn:'CL31A475KAHNNNE', tier:'Extended'},
+  {type:'Capacitor', value:'10uF', text:'Capacitor 10uF 50V X5R 1206', lcsc:'C13585', mfr:'Samsung', mpn:'CL31A106KBHNNNE', tier:'Basic'},
+  {type:'Capacitor', value:'22uF', text:'Capacitor 22uF 25V X5R 1206', lcsc:'C12891', mfr:'Samsung', mpn:'CL31A226KAHNNNE', tier:'Basic'},
+  {type:'LED', value:'Red', text:'LED red 1206', lcsc:'C49018', mfr:'KENTO', mpn:'KT-1206R', tier:''},
+  {type:'LED', value:'Green', text:'LED green 1206', lcsc:'C14641', mfr:'KENTO', mpn:'KT-1206G', tier:'', hint:'LED1206-RD'},
+  {type:'LED', value:'White', text:'LED white 1206', lcsc:'C71796', mfr:'KENTO', mpn:'KT-1206W', tier:''},
+  {type:'Battery', value:'CR2032', text:'Battery holder CR2032 SMD', lcsc:'C70377', mfr:'QIJEY', mpn:'CR2032-BS-6-1', tier:'Extended'},
+  {type:'Connector', value:'1x2', text:'Header 1x2 2.54mm female', lcsc:'C49661', mfr:'BOOMELE', mpn:'2.54-1*2PFemale', tier:''},
+  {type:'Tantalum', value:'10uF 16V', text:'Tantalum 10uF 16V case A 3216', lcsc:'C7171', mfr:'Kyocera AVX', mpn:'TAJA106K016RNJ', tier:'Basic'},
+  {type:'LED 0805', value:'Blue', text:'LED blue 0805', lcsc:'C108412', mfr:'ARKLED', mpn:'D-B080508B1-KS2', tier:''},
+  {type:'Battery THT', value:'CR2032', text:'Battery holder CR2032 through hole', lcsc:'C70376', mfr:'Q&J', mpn:'BS-2-1', tier:''},
+  {type:'Trimpot', value:'10k', text:'Trimpot 10k 3386P', lcsc:'C116281', mfr:'BOURNS', mpn:'3386P-1-103LF', tier:''},
+  {type:'Switch', value:'Tactile', text:'Tactile switch SMD 6.2x3.6', lcsc:'C118141', mfr:'', mpn:'K2-1107ST-A4SW-06', tier:''},
+  {type:'Header 2x2', value:'2x2', text:'Pin header 2x2 2.54mm male', lcsc:'C66690', mfr:'', mpn:'', tier:''},
+  {type:'IDC 2x3', value:'2x3', text:'IDC box header 2x3 2.54mm', lcsc:'C11214', mfr:'BOOMELE', mpn:'2X3 2.54mm IDC Box', tier:''}
+];
+
+function myCatalogFind(myCode) {
+  var myKey = String(myCode || '').trim().toUpperCase().replace(/^C?/, 'C');
+  return myCatalog.find(function(myI) { return myI.lcsc === myKey; }) || null;
+}
+
+function myPartLabel(myItem) {
+  return myItem.value + '  (' + myItem.lcsc + (myItem.tier ? ', ' + myItem.tier : '') + ')';
+}
+
+function myTypeOptions(mySelected, myBlankText) {
+  return '<option value="">' + myBlankText + '</option>' + Object.keys(myPartTypes).map(function(myT) {
+    return '<option' + (myT === mySelected ? ' selected' : '') + '>' + myT + '</option>';
+  }).join('');
+}
+
+function myPartOptions(myType, mySelected) {
+  return '<option value="">(choose a part)</option>' + myCatalog.filter(function(myI) { return myI.type === myType; }).map(function(myI) {
+    return '<option value="' + myI.lcsc + '"' + (myI.lcsc === mySelected ? ' selected' : '') + '>' + myEsc(myPartLabel(myI)) + '</option>';
+  }).join('');
+}
+
+function myNextRefLabel(myPrefix) {
+  var myN = 1;
+  while (myBoard.components.some(function(myC) { return myC.label === myPrefix + myN; })) myN++;
+  return myPrefix + myN;
+}
+
+// fills in name, size, pins, footprint and LCSC number from the catalog
+function myApplyPart(myC, myItem) {
+  var myT = myPartTypes[myItem.type];
+  myC.kind = myItem.type;
+  myC.part = myItem.lcsc;
+  myC.lcsc = myItem.lcsc;
+  myC.mfr = myItem.mfr;
+  myC.mpn = myItem.mpn;
+  myC.tier = myItem.tier;
+  myC.value = myItem.value;
+  myC.package = myT.package || '';
+  myC.puuid = myT.puuid || '';
+  myC.suuid = myT.suuid || '';
+  myC.fpTime = myT.ts || '';
+  myC.fpVerified = !!myT.verified;
+  myC.fpHint = myItem.hint || myT.hint || '';
+  myC.pads = myT.pads || [];
+  myC.check = myT.check || '';
+  myC.name = myItem.text;
+  myC.w = myT.w;
+  myC.h = myT.h;
+  myC.pins = myMakePins(myT.pins.map(function(myN) { return {name:myN, tht:!!myT.tht}; }));
+  myBoard.connections.forEach(function(myK) {
+    if (myK.from === myC.id && myK.fromPin >= myC.pins.length) myK.fromPin = null;
+    if (myK.to === myC.id && myK.toPin >= myC.pins.length) myK.toPin = null;
+  });
+  var myOld = myC.label.match(/^([A-Za-z]+)\d+$/);
+  var myPrefixes = Object.keys(myPartTypes).map(function(myK) { return myPartTypes[myK].prefix; });
+  if (/^[A-Z]{1,2}$/.test(myC.label) || (myOld && myPrefixes.indexOf(myOld[1]) >= 0 && myOld[1] !== myT.prefix)) myC.label = myNextRefLabel(myT.prefix);
+}
+
+function myNeedPart(myCode) {
+  var myItem = myCatalogFind(myCode);
+  if (!myItem) throw new Error('unknown part "' + myCode + '". Use an LCSC number from the parts list: ' + myCatalog.map(function(myI) { return myI.lcsc; }).join(', '));
+  return myItem;
+}
+
+function myUsePart(myC, myCode) {
+  myApplyPart(myC, myNeedPart(myCode));
+}
+
+function myFillAddParts() {
+  document.getElementById('myAddPart').innerHTML = myPartOptions(document.getElementById('myAddType').value, '');
+}
+
+function myAddCatalogPart() {
+  var myItem = myCatalogFind(document.getElementById('myAddPart').value);
+  if (!myItem) { myMsg('Choose a part type, then a part, then press Add Part.'); return; }
+  var myOffset = ((myBoard.components.length % 6) - 3) * 7;
+  var myComp = myNewComponent(myItem.text, 5, 2.5, myBoard.width / 2 + myOffset, myBoard.height / 2 + myOffset / 2);
+  myApplyPart(myComp, myItem);
+  mySelected = myComp.id;
+  myRefresh();
+}
+
+function myPartPicker(myC) {
+  if (myC.isBoard || myIsSilk(myC)) return '';
+  return '<h4>Real part (EasyEDA footprint + LCSC)</h4>Type <select onchange="myPickType(this.value)">' + myTypeOptions(myC.kind, '(custom)') + '</select>' +
+    'Part <select onchange="myPickPart(this.value)">' + myPartOptions(myC.kind, myC.part) + '</select>' +
+    myField('Value (shown on schematic)', 'value', myC.value || '') + myField('Footprint name (only if you know it exists in EasyEDA)', 'package', myC.package || '') +
+    myField('LCSC part #', 'lcsc', myC.lcsc || '') + myFpStatusHtml(myC) +
+    (myC.check ? '<div style="color:#fc6">' + myEsc(myC.check) + '</div>' : '') + '<h4>Part</h4>';
+}
+
+function myFpState(myC) {
+  if (myC.package && myC.fpVerified) return 'verified';
+  return myC.package ? 'typed' : 'none';
+}
+
+function myFpStatusHtml(myC) {
+  var myState = myFpState(myC);
+  if (myState === 'verified') return '<div style="color:#8f8">Footprint verified: ' + myEsc(myC.package) + ' (real EasyEDA footprint, UUID ' + myEsc(myC.puuid.substring(0, 8)) + '...' + (myC.pads && myC.pads.length ? ', pads ' + myEsc(myC.pads.join(',')) : '') + ')</div>';
+  if (myState === 'typed') return '<div style="color:#fc6">Footprint name typed by you. EasyEDA looks it up by name (My Parts, then System library). Not verified here.</div>';
+  return '<div style="color:#f88">No footprint yet.' + (myC.fpHint ? ' Likely EasyEDA name (not verified): ' + myEsc(myC.fpHint) + '.' : '') + ' Use Get footprints (right panel) or assign it in EasyEDA Footprint Manager.</div>';
+}
+
+function myPickType(myType) {
+  var myC = myGet(mySelected);
+  if (!myC) return;
+  myC.kind = myType;
+  myDrawWin();
+}
+
+function myPickPart(myCode) {
+  var myC = myGet(mySelected), myItem = myCatalogFind(myCode);
+  if (!myC || !myItem) return;
+  myApplyPart(myC, myItem);
+  myRefresh();
+}
+
+var myXiaoPins = ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', '5V', 'GND', '3V3', 'D10/MOSI', 'D9/MISO', 'D8/SCK', 'D7/RX'];
+var myLoraPins = ['VCC', 'GND', 'SCK', 'MISO', 'MOSI', 'NSS', 'RESET', 'BUSY', 'DIO1', 'ANT'];
+function myQ(myX, myY, myCode, myNotes) { return ['', 5, 2.5, myX, myY, myNotes || '', '', '', [], myCode]; }
+var myPrebuilds = [
+  {name:'Blank board', w:80, h:60, parts:[], links:[], notes:[]},
+  {name:'Coin cell + resistor + LED', w:60, h:40,
+    parts:[['Coin cell holder', 22, 18, 14, 20, 'Battery holder', '3V', '', ['+', '-'], 'C70377'], ['Resistor 1k', 5, 2.5, 34, 20, 'Current limiting', '', '', ['1', '2'], 'C4410'], ['LED red', 5, 2.5, 48, 20, 'Indicator LED', '2V, 10mA', '', ['K', 'A'], 'C49018']],
+    links:[[0, 1, 'Power', 'VBAT', '+', '1'], [1, 2, 'Digital', 'LED_A', '2', 'A'], [2, 0, 'Ground', 'GND', 'K', '-']],
+    notes:[['Keep the loop small', 'Low']]},
+  {name:'First board: button + blue LED (coin cell)', w:50, h:35,
+    parts:[myQ(14, 17, 'C70376', 'Coin cell holder'), myQ(33, 9, 'C118141', 'Press to light'), myQ(33, 25, 'C17901', 'Current limiting'), myQ(44, 17, 'C108412', 'Indicator')],
+    links:[[0, 1, 'Power', 'VBAT', '+', '1'], [1, 2, 'Digital', 'SW_OUT', '2', '1'], [2, 3, 'Digital', 'LED_A', '2', 'A'], [3, 0, 'Ground', 'GND', 'K', '-']],
+    notes:[['A blue LED needs about 3V, so it glows softly on a coin cell. That is expected.', 'Low']]},
+  {name:'First board: trimpot LED dimmer (5V header)', w:50, h:30,
+    parts:[myQ(8, 15, 'C66690', '1 = 5V, 2 = GND, 3 and 4 spare'), myQ(19, 8, 'C7171', 'Bulk cap'), myQ(19, 22, 'C24497', 'Decoupling'), myQ(31, 15, 'C116281', 'Turn to dim'), myQ(43, 9, 'C17957', 'Minimum resistance'), myQ(43, 22, 'C108412', 'Dimmed LED')],
+    links:[[0, 1, 'Power', '5V', '1', '+'], [1, 0, 'Ground', 'GND', '-', '2'], [0, 2, 'Power', '5V', '1', '1'], [2, 0, 'Ground', 'GND', '2', '2'],
+      [0, 3, 'Power', '5V', '1', '1'], [3, 4, 'Analog', 'DIM', 'W', '1'], [4, 5, 'Digital', 'LED_A', '2', 'A'], [5, 0, 'Ground', 'GND', 'K', '2']],
+    notes:[['Tantalum + pin goes to 5V', 'High']]},
+  {name:'First board: 6-pin ISP breakout + reset + power LED', w:60, h:40,
+    parts:[myQ(17, 9, 'C11214', 'AVR ISP: 1 MISO, 2 VCC, 3 SCK, 4 MOSI, 5 RST, 6 GND'), myQ(10, 24, 'C7171', 'Bulk cap'), myQ(22, 24, 'C24497', 'Decoupling'),
+      myQ(37, 9, 'C17902', 'Reset pull-up'), myQ(49, 9, 'C118141', 'Reset button'), myQ(34, 24, 'C4410', 'LED resistor'), myQ(45, 24, 'C108412', 'Power LED'), myQ(52, 32, 'C66690', '1 = VCC, 2 = GND out')],
+    links:[[0, 1, 'Power', 'VCC', '2', '+'], [1, 0, 'Ground', 'GND', '-', '6'], [0, 2, 'Power', 'VCC', '2', '1'], [2, 0, 'Ground', 'GND', '2', '6'],
+      [0, 3, 'Power', 'VCC', '2', '1'], [3, 0, 'Digital', 'RST', '2', '5'], [4, 0, 'Digital', 'RST', '1', '5'], [4, 0, 'Ground', 'GND', '2', '6'],
+      [0, 5, 'Power', 'VCC', '2', '1'], [5, 6, 'Digital', 'LED_A', '2', 'A'], [6, 0, 'Ground', 'GND', 'K', '6'], [0, 7, 'Power', 'VCC', '2', '1'], [7, 0, 'Ground', 'GND', '2', '6']],
+    notes:[['Pin 1 of the IDC box must match the key notch on the cable', 'High']]},
+  {name:'LoRa motion node', w:80, h:60,
+    parts:[['XIAO ESP32S3', 18, 25, 25, 30, 'Main controller, 3.3V', '3.3V', 'SPI / I2C', myXiaoPins], ['LoRa radio', 16, 18, 55, 18, 'SPI to A, needs antenna connector', '3.3V', 'SPI', myLoraPins],
+      ['IMU sensor', 10, 10, 25, 10, 'I2C to A, keep close to A', '3.3V', 'I2C', ['VCC', 'GND', 'SDA', 'SCL', 'INT']], ['Power management', 15, 12, 55, 45, '3.3V regulator, 500mA', '3.3V', '', ['VIN', 'GND', 'VOUT', 'EN']],
+      ['Supercap connector', 10, 6, 70, 52, 'Energy storage input', '5.4V', '', ['+', '-']]],
+    links:[[3, 0, 'Power', '3V3', 'VOUT', '3V3'], [3, 1, 'Power', '3V3', 'VOUT', 'VCC'], [3, 2, 'Power', '3V3', 'VOUT', 'VCC'],
+      [0, 1, 'SPI', 'LORA_SCK', 'D8/SCK', 'SCK'], [0, 1, 'SPI', 'LORA_MISO', 'D9/MISO', 'MISO'], [0, 1, 'SPI', 'LORA_MOSI', 'D10/MOSI', 'MOSI'], [0, 1, 'Digital', 'LORA_NSS', 'D1', 'NSS'],
+      [0, 2, 'I2C', 'IMU_SDA', 'D4', 'SDA'], [0, 2, 'I2C', 'IMU_SCL', 'D5', 'SCL'], [4, 3, 'Power', 'VSTORE', '+', 'VIN']],
+    notes:[['C must be physically close to A', 'High'], ['B needs an external antenna connector', 'Medium'], ['Ground connections not drawn yet', 'Low']]},
+  {name:'Harvester + supercap + LoRa', w:85, h:50,
+    parts:[['Harvester coil', 14, 10, 12, 25, 'Connector for external coil', '', '', ['COIL+', 'COIL-']], ['Rectifier + boost', 14, 12, 30, 25, 'Low leakage', '', '', ['AC1', 'AC2', 'VOUT', 'GND']],
+      ['Supercap', 16, 10, 48, 25, 'Energy storage', '2.7V', '', ['+', '-']], ['XIAO ESP32S3', 18, 25, 66, 14, 'TinyML node', '3.3V', 'SPI', myXiaoPins], ['LoRa module', 16, 14, 66, 38, 'Needs antenna connector', '3.3V', 'SPI', myLoraPins]],
+    links:[[0, 1, 'Power', 'COIL_A', 'COIL+', 'AC1'], [0, 1, 'Power', 'COIL_B', 'COIL-', 'AC2'], [1, 2, 'Power', 'VSTORE', 'VOUT', '+'], [2, 3, 'Power', '3V3', '+', '3V3'],
+      [3, 4, 'SPI', 'LORA_SCK', 'D8/SCK', 'SCK'], [2, 4, 'Power', '3V3_LORA', '+', 'VCC']],
+    notes:[['Keep harvester wiring away from the radio', 'Medium']]}
+];
+
+function myLoadPrebuild(myIndex) {
+  var myP = myPrebuilds[myIndex];
+  myBoard = myNewBoard();
+  myBoard.name = myP.name;
+  myBoard.width = myP.w;
+  myBoard.height = myP.h;
+  var myMade = myP.parts.map(function(myPart) {
+    var myComp = myNewComponent.apply(null, myPart);
+    if (myPart[9]) myUsePart(myComp, myPart[9]);
+    return myComp;
+  });
+  myP.links.forEach(function(myL) {
+    var myA = myMade[myL[0]], myB = myMade[myL[1]];
+    myBoard.connections.push({id:myBoard.nextId++, from:myA.id, to:myB.id, type:myL[2], signal:myL[3], notes:'', fromPin:myPinIndex(myA, myL[4]), toPin:myPinIndex(myB, myL[5])});
+  });
+  myP.notes.forEach(function(myN) { myBoard.notes.push({text:myN[0], pri:myN[1]}); });
+  mySelected = null;
+  myPadSel = null;
+  myToPick = null;
+  document.getElementById('myReport').innerHTML = 'Nothing imported yet.';
+  myFit();
+  myRefresh();
+}
+
+// ---------- drag and select ----------
+function myPointer(myEvent) {
+  var myRect = myRenderer.domElement.getBoundingClientRect();
+  myMouse.set(((myEvent.clientX - myRect.left) / myRect.width) * 2 - 1, -((myEvent.clientY - myRect.top) / myRect.height) * 2 + 1);
+  myRaycaster.setFromCamera(myMouse, myCamera);
+}
+
+function myPlanePoint() {
+  var myPoint = new THREE.Vector3();
+  return myRaycaster.ray.intersectPlane(myPlane, myPoint);
+}
+
+function myVisibleChildren(myGroups) {
+  return myGroups.filter(function(myG) { return myG.visible; }).reduce(function(myAll, myG) { return myAll.concat(myG.children); }, []);
+}
+
+function myAddNode(myHit) {
+  var myK = myBoard.connections.find(function(myX) { return myX.id === myHit.object.userData.conn; });
+  if (!myK) return;
+  myK.waypoints = myK.waypoints || [];
+  var myIdx = Math.min(Math.max(myHit.index || 0, 0), myK.waypoints.length);
+  myK.waypoints.splice(myIdx, 0, {x:Math.round((myHit.point.x + myBoard.width / 2) * 10) / 10, y:Math.round((myHit.point.z + myBoard.height / 2) * 10) / 10});
+  myNodeDrag = {conn:myK.id, idx:myIdx};
+  myControls.enabled = false;
+  myBuild3d();
+  myMsg('Node added. Drag it to move it, right-click it to remove it.');
+}
+
+function myDown(myEvent) {
+  if (myEvent.target !== myRenderer.domElement || myEvent.button !== 0) return;
+  myPointer(myEvent);
+  myHideTip();
+  var myConnHits = myConnectionsGroup.visible ? myRaycaster.intersectObjects(myConnectionsGroup.children) : [];
+  var myNodeHit = myConnHits.find(function(myH) { return myH.object.userData.node !== undefined; });
+  if (myNodeHit) {
+    myNodeDrag = {conn:myNodeHit.object.userData.conn, idx:myNodeHit.object.userData.node};
+    myControls.enabled = false;
+    return;
+  }
+  var myCompHits = myRaycaster.intersectObjects(myVisibleChildren([myComponentsGroup, myImportedGroup]));
+  var myFirst = myCompHits[0];
+  var myOnPad = myFirst && myFirst.object.userData.pin !== undefined;
+  var myLineHit = myConnHits.find(function(myH) { return myH.object.userData.conn !== undefined && myH.object.userData.node === undefined; });
+  if (!myOnPad && myLineHit) { myAddNode(myLineHit); return; }
+  if (!myFirst) return;
+  var myData = myFirst.object.userData;
+  if (myData.pad !== undefined) {
+    mySelected = null;
+    myPadSel = myData.pad;
+    myRefresh();
+    return;
+  }
+  var myComp = myGet(myData.id);
+  if (!myComp) return;
+  var myPin = myData.pin;
+  if (myEvent.shiftKey && !myEvent.altKey && !myIsSilk(myComp)) {
+    myToPick = myComp.id;
+    document.getElementById('myTo').value = myComp.id;
+    myFillPins();
+    document.getElementById('myToPin').value = myPin !== undefined ? myPin : '';
+    myBuild3d();
+    myMsg('To = ' + myComp.label + (myPin !== undefined ? '.' + myComp.pins[myPin].name : '') + '. Now press Add Connection.');
+    return;
+  }
+  mySelected = myComp.id;
+  myPadSel = null;
+  if (!myIsSilk(myComp)) {
+    document.getElementById('myFrom').value = myComp.id;
+    myFillPins();
+    document.getElementById('myFromPin').value = myPin !== undefined ? myPin : '';
+  }
+  if (myPin !== undefined) {
+    if (myEvent.altKey) {
+      myPinMove = {id:myComp.id, pin:myPin};
+      myMsg('Moving pin ' + (myPin + 1) + ' of ' + myComp.label + '. Drag it, then release.');
+    } else {
+      myWire = {id:myComp.id, pin:myPin};
+      myMsg('From = ' + myComp.label + ' pin ' + (myPin + 1) + ' (' + myComp.pins[myPin].name + '). Drag to another component to connect. Alt+drag moves the pin.');
+    }
+  } else if (!myComp.isBoard) {
+    var myP = myPlanePoint();
+    if (myP) myDragOffset = {x:myComp.x - (myP.x + myBoard.width / 2), y:myComp.y - (myP.z + myBoard.height / 2)};
+    myDragId = myComp.id;
+  }
+  myControls.enabled = false;
+  myRefresh();
+}
+
+function myHideTip() {
+  document.getElementById('myTip').style.display = 'none';
+}
+
+// hovering shows what the letter stands for
+function myHover(myEvent) {
+  if (myEvent.target !== myRenderer.domElement) { myHideTip(); return; }
+  myPointer(myEvent);
+  var myText = '';
+  var myHits = myRaycaster.intersectObjects(myVisibleChildren([myComponentsGroup]));
+  if (myHits.length && myHits[0].object.userData.id !== undefined) {
+    var myD = myHits[0].object.userData, myC = myGet(myD.id);
+    if (myC && myD.pin !== undefined) {
+      myText = myC.label + ' pin ' + (myD.pin + 1) + ': ' + myC.pins[myD.pin].name + ' (' + (myC.pins[myD.pin].tht ? 'THT' : 'SMD') + ')  [' + myC.name + ']';
+    } else if (myC) {
+      myText = myIsSilk(myC) ? 'Silkscreen text: ' + myC.label : myC.label + ': ' + myC.name + (myC.notes ? ' - ' + myC.notes : '');
+    }
+  } else if (myConnectionsGroup.visible) {
+    var myLineHits = myRaycaster.intersectObjects(myConnectionsGroup.children);
+    var myK = myLineHits.length ? myBoard.connections.find(function(myX) { return myX.id === myLineHits[0].object.userData.conn; }) : null;
+    if (myK) myText = myK.signal + ' (' + myK.type + ') ' + myEndName(myK, 'from') + ' to ' + myEndName(myK, 'to') + '. Click to add a node.';
+  }
+  var myTip = document.getElementById('myTip');
+  if (!myText) { myHideTip(); return; }
+  var myRect = document.getElementById('myView').getBoundingClientRect();
+  myTip.textContent = myText;
+  myTip.style.left = (myEvent.clientX - myRect.left + 14) + 'px';
+  myTip.style.top = (myEvent.clientY - myRect.top + 14) + 'px';
+  myTip.style.display = 'block';
+}
+
+function myDrawTemp(myPoint) {
+  myClear(myTempGroup);
+  var myC = myGet(myWire.id);
+  var myA = myPadPos(myC, myWire.pin);
+  var myPts = [new THREE.Vector3(myA.x - myBoard.width / 2, 1.9, myA.y - myBoard.height / 2), new THREE.Vector3(myPoint.x, 1.9, myPoint.z)];
+  var myColor = myTypeColors[document.getElementById('myType').value] || 0xffffff;
+  myTempGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(myPts), new THREE.LineBasicMaterial({color:myColor})));
+}
+
+function myMove(myEvent) {
+  if (myNodeDrag || myPinMove || myWire) {
+    myHideTip();
+    myPointer(myEvent);
+    var myP = myRaycaster.ray.intersectPlane(myPlaneNode, new THREE.Vector3());
+    if (!myP) return;
+    var myW = myBoard.width, myH = myBoard.height;
+    if (myNodeDrag) {
+      var myK = myBoard.connections.find(function(myX) { return myX.id === myNodeDrag.conn; });
+      var myWp = myK && myK.waypoints[myNodeDrag.idx];
+      if (!myWp) return;
+      myWp.x = Math.round(Math.min(Math.max(myP.x + myW / 2, 0), myW) * 2) / 2;
+      myWp.y = Math.round(Math.min(Math.max(myP.z + myH / 2, 0), myH) * 2) / 2;
+      myBuild3d();
+    } else if (myPinMove) {
+      var myC = myGet(myPinMove.id);
+      var myA = myC.rot * Math.PI / 180;
+      var myDx = myP.x + myW / 2 - myC.x, myDy = myP.z + myH / 2 - myC.y;
+      var myPin = myC.pins[myPinMove.pin];
+      myPin.lx = Math.round(Math.min(Math.max(myDx * Math.cos(myA) + myDy * Math.sin(myA), -myC.w / 2), myC.w / 2) * 2) / 2;
+      myPin.ly = Math.round(Math.min(Math.max(-myDx * Math.sin(myA) + myDy * Math.cos(myA), -myC.h / 2), myC.h / 2) * 2) / 2;
+      myPin.moved = true;
+      myBuild3d();
+    } else {
+      myDrawTemp(myP);
+    }
+    return;
+  }
+  if (myDragId === null) { myHover(myEvent); return; }
+  myPointer(myEvent);
+  var myPt = myPlanePoint();
+  var myComp = myGet(myDragId);
+  if (!myPt || !myComp) return;
+  var myX = myPt.x + myBoard.width / 2 + myDragOffset.x;
+  var myY = myPt.z + myBoard.height / 2 + myDragOffset.y;
+  myComp.x = Math.round(Math.min(Math.max(myX, 0), myBoard.width) * 2) / 2;
+  myComp.y = Math.round(Math.min(Math.max(myY, 0), myBoard.height) * 2) / 2;
+  var myInX = document.getElementById('myIn_x'), myInY = document.getElementById('myIn_y');
+  if (myInX) myInX.value = myComp.x;
+  if (myInY) myInY.value = myComp.y;
+  myBuild3d();
+  myDrawStatus();
+}
+
+function myUp(myEvent) {
+  if (myNodeDrag || myPinMove) {
+    myNodeDrag = null;
+    myPinMove = null;
+    myControls.enabled = true;
+    myRefresh();
+    return;
+  }
+  if (myWire) {
+    var myStart = myWire;
+    myWire = null;
+    myControls.enabled = true;
+    myClear(myTempGroup);
+    myPointer(myEvent);
+    var myHits = myRaycaster.intersectObjects(myVisibleChildren([myComponentsGroup]));
+    var myTarget = myHits.length ? myHits[0].object.userData : null;
+    if (myTarget && myTarget.id !== undefined && myTarget.id !== myStart.id && myGet(myTarget.id) && !myIsSilk(myGet(myTarget.id))) {
+      var myType = document.getElementById('myType').value;
+      var myNew = myMakeConnection(myStart.id, myStart.pin, myTarget.id, myTarget.pin !== undefined ? myTarget.pin : null, myType, document.getElementById('mySignal').value || myType, '', []);
+      myMsg('Connected ' + myEndName(myNew, 'from') + ' to ' + myEndName(myNew, 'to') + ' (' + myType + ')');
+    }
+    myRefresh();
+    return;
+  }
+  if (myDragId === null) return;
+  myDragId = null;
+  myControls.enabled = true;
+  myRefresh();
+}
+
+function myContext(myEvent) {
+  if (myEvent.target !== myRenderer.domElement) return;
+  myEvent.preventDefault();
+  myPointer(myEvent);
+  var myHits = myConnectionsGroup.visible ? myRaycaster.intersectObjects(myConnectionsGroup.children) : [];
+  var myHit = myHits.find(function(myH) { return myH.object.userData.node !== undefined; });
+  if (!myHit) return;
+  var myK = myBoard.connections.find(function(myX) { return myX.id === myHit.object.userData.conn; });
+  if (!myK) return;
+  myK.waypoints.splice(myHit.object.userData.node, 1);
+  myRefresh();
+  myMsg('Node removed.');
+}
+
+// ---------- panels ----------
+function myMsg(myText) {
+  document.getElementById('myMsg').textContent = myText;
+}
+
+function myWinDragStart(myEvent) {
+  if (myEvent.target.tagName === 'BUTTON') return;
+  var myWin = document.getElementById('myWin');
+  var myStartX = myEvent.clientX, myStartY = myEvent.clientY, myLeft = myWin.offsetLeft, myTop = myWin.offsetTop;
+  myWin.style.right = 'auto';
+  document.onpointermove = function(myE) {
+    myWin.style.left = (myLeft + myE.clientX - myStartX) + 'px';
+    myWin.style.top = (myTop + myE.clientY - myStartY) + 'px';
+  };
+  document.onpointerup = function() { document.onpointermove = null; document.onpointerup = null; };
+}
+
+function myCloseWin() {
+  mySelected = null;
+  myPadSel = null;
+  myRefresh();
+}
+
+function myField(myLabel, myKey, myValue, myType) {
+  return myLabel + '<input id="myIn_' + myKey + '" type="' + (myType || 'text') + '" step="any" value="' + myEsc(myValue) + '" oninput="myLive(\'' + myKey + '\', this.value)">';
+}
+
+function myLive(myKey, myValue) {
+  var myComp = myGet(mySelected);
+  if (!myComp) return;
+  if (['w', 'h', 'x', 'y', 'rot'].indexOf(myKey) >= 0) {
+    myValue = parseFloat(myValue);
+    if (isNaN(myValue) || ((myKey === 'w' || myKey === 'h') && myValue <= 0)) return;
+  }
+  myComp[myKey] = myValue;
+  if (myKey === 'package') { myComp.fpVerified = false; myComp.puuid = ''; myComp.suuid = ''; myComp.pads = []; }
+  document.getElementById('myWinTitle').textContent = myWinTitle(myComp);
+  myBuild3d();
+  myDrawLists();
+  myDrawStatus();
+}
+
+function myLiveConn(myId, myKey, myValue) {
+  var myK = myBoard.connections.find(function(myX) { return myX.id === myId; });
+  if (!myK) return;
+  if (myKey === 'fromPin' || myKey === 'toPin') myValue = myValue === '' ? null : +myValue;
+  myK[myKey] = myValue;
+  myBuild3d();
+  myDrawLists();
+}
+
+function myLivePin(myIndex, myValue) {
+  var myComp = myGet(mySelected);
+  if (!myComp || !myComp.pins[myIndex]) return;
+  myComp.pins[myIndex].name = myValue;
+  myDrawLists();
+}
+
+function myLivePinTht(myIndex, myChecked) {
+  var myComp = myGet(mySelected);
+  if (!myComp || !myComp.pins[myIndex]) return;
+  myComp.pins[myIndex].tht = myChecked;
+  myBuild3d();
+}
+
+function myResetPins() {
+  var myComp = myGet(mySelected);
+  if (!myComp) return;
+  myComp.pins.forEach(function(myP) { myP.moved = false; delete myP.lx; delete myP.ly; });
+  myBuild3d();
+}
+
+function myLivePinCount(myValue) {
+  var myComp = myGet(mySelected);
+  var myCount = Math.min(64, Math.max(0, parseInt(myValue) || 0));
+  if (!myComp) return;
+  while (myComp.pins.length > myCount) myComp.pins.pop();
+  while (myComp.pins.length < myCount) myComp.pins.push({name:String(myComp.pins.length + 1), tht:false});
+  myBoard.connections.forEach(function(myK) {
+    if (myK.from === myComp.id && myK.fromPin >= myCount) myK.fromPin = null;
+    if (myK.to === myComp.id && myK.toPin >= myCount) myK.toPin = null;
+  });
+  myBuild3d();
+  myDrawLists();
+  myDrawWin();
+}
+
+function myPinSelect(myComp, myValue, myId, myKey) {
+  var myOptions = '<option value="">(any pin)</option>' + myComp.pins.map(function(myP, myI) {
+    return '<option value="' + myI + '"' + (myI === myValue ? ' selected' : '') + '>' + (myI + 1) + ': ' + myEsc(myP.name) + '</option>';
+  }).join('');
+  return '<select onchange="myLiveConn(' + myId + ', \'' + myKey + '\', this.value)">' + myOptions + '</select>';
+}
+
+function myWinTitle(myComp) {
+  return myComp.isBoard ? 'Main board' : myComp.label.substring(0, 24) + ' - ' + myComp.name;
+}
+
+function myDrawWin() {
+  var myWin = document.getElementById('myWin');
+  var myBody = document.getElementById('myWinBody');
+  var myComp = myGet(mySelected);
+  if (myComp) {
+    document.getElementById('myWinTitle').textContent = myWinTitle(myComp);
+    var myUsage = {};
+    var myConns = myBoard.connections.filter(function(myK) { return myK.from === myComp.id || myK.to === myComp.id; }).map(function(myK) {
+      if (myK.from === myComp.id && myK.fromPin != null) myUsage[myK.fromPin] = myK.signal + ' → ' + myEndName(myK, 'to');
+      if (myK.to === myComp.id && myK.toPin != null) myUsage[myK.toPin] = myK.signal + ' ← ' + myEndName(myK, 'from');
+      var myA = myGet(myK.from), myB = myGet(myK.to);
+      var myOptions = Object.keys(myTypeColors).map(function(myT) { return '<option' + (myT === myK.type ? ' selected' : '') + '>' + myT + '</option>'; }).join('');
+      var myNodes = (myK.waypoints || []).length;
+      return '<div style="border-top:1px solid #555;padding-top:4px">' + myEsc(myA.label) + myPinSelect(myA, myK.fromPin, myK.id, 'fromPin') +
+        ' → ' + myEsc(myB.label) + myPinSelect(myB, myK.toPin, myK.id, 'toPin') +
+        '<select onchange="myLiveConn(' + myK.id + ', \'type\', this.value)">' + myOptions + '</select>' +
+        '<input value="' + myEsc(myK.signal) + '" placeholder="signal" oninput="myLiveConn(' + myK.id + ', \'signal\', this.value)">' +
+        '<input value="' + myEsc(myK.notes) + '" placeholder="notes" oninput="myLiveConn(' + myK.id + ', \'notes\', this.value)">' +
+        (myNodes ? '<button onclick="myClearNodes(' + myK.id + ')">clear ' + myNodes + ' node(s)</button>' : '') + '</div>';
+    }).join('');
+    var myPinRows = myComp.pins.map(function(myP, myI) {
+      return '<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap"><span style="min-width:20px">' + (myI + 1) + '</span>' +
+        '<input style="flex:1;min-width:70px" value="' + myEsc(myP.name) + '" oninput="myLivePin(' + myI + ', this.value)">' +
+        '<label title="Through hole (round). Unchecked is an SMD pad (square)."><input type="checkbox"' + (myP.tht ? ' checked' : '') + ' onclick="myLivePinTht(' + myI + ', this.checked)"> THT</label>' +
+        '<small style="color:#aaa">' + myEsc(myUsage[myI] || '') + '</small></div>';
+    }).join('');
+    var myNotesBox = 'Engineering notes<textarea rows="3" oninput="myLive(\'notes\', this.value)">' + myEsc(myComp.notes) + '</textarea>';
+    var myFields;
+    if (myComp.isBoard) {
+      myFields = '<i>The main board is a component too. Add pins for edge connectors or pads.</i><br>' + myField('Name', 'name', myComp.name) + myNotesBox;
+    } else {
+      myFields = '<i>' + (myIsSilk(myComp) ? 'No pins: this is silkscreen text lying flat on the board' : 'Conceptual component') + ', edits are live</i><br>' +
+        (myIsSilk(myComp) ? 'Silkscreen text (the label)<textarea rows="3" oninput="myLive(\'label\', this.value)">' + myEsc(myComp.label) + '</textarea>' : myField('Label', 'label', myComp.label)) +
+        myPartPicker(myComp) + myField('Functional name', 'name', myComp.name) +
+        myField('Width (mm)', 'w', myComp.w, 'number') + myField('Height (mm)', 'h', myComp.h, 'number') +
+        myField('X (mm)', 'x', myComp.x, 'number') + myField('Y (mm)', 'y', myComp.y, 'number') +
+        myField('Rotation (deg)', 'rot', myComp.rot, 'number') + myField('Voltage / current', 'voltage', myComp.voltage) +
+        myField('Protocol', 'protocol', myComp.protocol) + myNotesBox +
+        'Color <input type="color" value="' + myColorOf(myComp) + '" oninput="myLive(\'color\', this.value)">';
+    }
+    myBody.innerHTML = myFields +
+      '<h4>Pins (possible traces)</h4>Pin count (0 makes silkscreen text) <input id="myIn_pins" type="number" min="0" max="64" value="' + myComp.pins.length + '" onchange="myLivePinCount(this.value)">' +
+      (myComp.pins.length ? '<small>Alt+click a pin and drag to move it.</small> <button onclick="myResetPins()">Reset pin positions</button>' : '') + myPinRows +
+      '<h4>Connections</h4>' + (myConns || 'None yet.') +
+      (myComp.isBoard ? '' : '<br><button onclick="myDelComp(' + myComp.id + ')">Delete component</button>');
+    myWin.style.display = 'block';
+    return;
+  }
+  var myPad = myBoard.imported.pads[myPadSel];
+  if (myPad) {
+    document.getElementById('myWinTitle').textContent = 'Imported pad ' + myPadSel;
+    myBody.innerHTML = '<i>Preserved EasyEDA record, read only</i><table>' +
+      '<tr><td>X (mm)</td><td>' + myPad.x.toFixed(2) + '</td></tr><tr><td>Y (mm)</td><td>' + myPad.y.toFixed(2) + '</td></tr>' +
+      '<tr><td>Width</td><td>' + myPad.w.toFixed(2) + '</td></tr><tr><td>Height</td><td>' + myPad.h.toFixed(2) + '</td></tr>' +
+      '<tr><td>Layer</td><td>' + myEsc(myPad.layer) + '</td></tr></table>';
+    myWin.style.display = 'block';
+    return;
+  }
+  myWin.style.display = 'none';
+}
+
+function myClearNodes(myId) {
+  var myK = myBoard.connections.find(function(myX) { return myX.id === myId; });
+  if (!myK) return;
+  myK.waypoints = [];
+  myBuild3d();
+  myDrawWin();
+}
+
+function myDrawLists() {
+  var myOptions = myBoard.components.filter(function(myC) { return !myIsSilk(myC); }).map(function(myC) {
+    return '<option value="' + myC.id + '">' + myEsc(myC.label + ' - ' + myC.name) + '</option>';
+  }).join('');
+  ['myFrom', 'myTo'].forEach(function(myId) {
+    var myEl = document.getElementById(myId);
+    var myOld = myEl.value;
+    myEl.innerHTML = myOptions;
+    if (myOld) myEl.value = myOld;
+  });
+  myFillPins();
+  document.getElementById('myW').value = myBoard.width;
+  document.getElementById('myH').value = myBoard.height;
+  document.getElementById('myT').value = myBoard.thickness;
+
+  document.getElementById('myConnList').innerHTML = myBoard.connections.map(function(myK) {
+    var myColor = '#' + (myTypeColors[myK.type] || 0xffffff).toString(16).padStart(6, '0');
+    return '<div style="color:' + myColor + '">' + myEsc(myEndName(myK, 'from') + ' → ' + myEndName(myK, 'to') + ' ' + myK.type + ' ' + myK.signal) +
+      ' <button onclick="myDelConn(' + myK.id + ')">x</button></div>';
+  }).join('');
+
+  document.getElementById('myNoteList').innerHTML = myBoard.notes.map(function(myN, myI) {
+    return '<div>[' + myN.pri + '] ' + myEsc(myN.text) + ' <button onclick="myDelNote(' + myI + ')">x</button></div>';
+  }).join('');
+
+  document.getElementById('myLegend').innerHTML = '<table><tr><th>Label</th><th>Component</th><th>Pins</th><th>Description</th></tr>' +
+    myBoard.components.map(function(myC) {
+      return '<tr><td>' + myEsc(myC.label) + '</td><td>' + myEsc(myC.name) + '</td><td>' + myC.pins.length + '</td><td>' + myEsc(myC.notes) + '</td></tr>';
+    }).join('') + '</table>';
+}
+
+function myDrawStatus() {
+  var myComp = myGet(mySelected);
+  var myText = 'Board ' + myBoard.width + ' x ' + myBoard.height + ' x ' + myBoard.thickness + ' mm | ' +
+    (myBoard.components.length - 1) + ' components | ' + myBoard.connections.length + ' functional connections';
+  if (myComp) myText += ' | Selected ' + myComp.label + ' at (' + myComp.x + ', ' + myComp.y + ')';
+  document.getElementById('myStatus').textContent = myText;
+}
+
+function myRefresh() {
+  myBuild3d();
+  myDrawLists();
+  myDrawWin();
+  myDrawStatus();
+}
+
+function myDrawReport() {
+  var myStats = myBoard.stats;
+  if (!myStats) return;
+  var mySchem = myBoard.sourceFormat === 'schematic';
+  var myMap = {LIB:'Converted to part (frame skipped)', W:'Converted to connection', N:'Converted to net name', J:'Junction, used as wiring'};
+  var myRows = Object.keys(myStats).map(function(myKey) {
+    var myState = mySchem ? (myMap[myKey] || 'Not kept (schematic only)') : ((myKey === 'TRACK' || myKey === 'PAD') ? 'Rendered' : 'Preserved, not drawn');
+    return '<tr><td>' + myEsc(myKey) + '</td><td>' + myStats[myKey] + '</td><td>' + myState + '</td></tr>';
+  }).join('');
+  document.getElementById('myReport').innerHTML = '<table><tr><th>Record</th><th>Count</th><th>Status</th></tr>' + myRows + '</table>' +
+    (mySchem ? 'Schematic import: parts and wires became concept blocks and functional connections.' :
+    'Tracks drawn: ' + myBoard.imported.tracks.length + ', pads drawn: ' + myBoard.imported.pads.length + '<br>Only copper tracks on layers 1 and 2 are drawn. Everything else is kept and re-exported unchanged.');
+}
+
+// ---------- EasyEDA schematic export ----------
+// Only a schematic is exported (EasyEDA docType 1). EasyEDA can make the PCB from it.
+// Schematic units: 1 unit = 10 mil = 0.254 mm, the grid is 10 units.
+// Connections become short wires with net labels. Same net label name = same net.
+var myPinGap = 20;
+var myPinLen = 20;
+var myStubLen = 20;
+var myCharW = 7;
+var mySchemId = 0;
+
+function myToMm(myValue, myOrigin) {
+  return (myValue - myOrigin) * myUnit;
+}
+
+// text that goes inside a "~" delimited record must not contain the record separators
+function myClean(myText) {
+  return String(myText).replace(/[~\r\n\t]+/g, ' ').replace(/#@\$/g, ' ').replace(/\^\^/g, ' ').replace(/`/g, "'").trim();
+}
+
+function myNextId() {
+  mySchemId++;
+  return 'gge' + mySchemId;
+}
+
+// signal names that meet on one pin are one net, myNetAlias points them to one name
+var myNetAlias = {};
+
+function myNetRep(myName) {
+  while (myNetAlias[myName] && myNetAlias[myName] !== myName) myName = myNetAlias[myName];
+  return myName;
+}
+
+function myNetOf(myK) {
+  var myName = myClean(myK.signal || '').replace(/\s+/g, '_');
+  return myNetRep(myName || 'NET' + myK.id);
+}
+
+// net names on each pin, key is "partId:pinIndex"
+function myPinNets(myWarn) {
+  myNetAlias = {};
+  var myRaw = {}, myMap = {};
+  myBoard.connections.forEach(function(myK) {
+    var myName = myNetOf(myK);
+    ['from', 'to'].forEach(function(mySide) {
+      var myC = myGet(myK[mySide]), myIdx = myK[mySide + 'Pin'];
+      if (!myC) return;
+      if (myIdx == null || !myC.pins[myIdx]) {
+        myWarn.push('Connection ' + myName + ' has no pin on ' + myC.label + ', so that end was not exported.');
+        return;
+      }
+      var myKey = myC.id + ':' + myIdx;
+      myRaw[myKey] = myRaw[myKey] || [];
+      if (myRaw[myKey].indexOf(myName) < 0) myRaw[myKey].push(myName);
+    });
+  });
+  Object.keys(myRaw).forEach(function(myKey) {
+    var myList = myRaw[myKey];
+    for (var myI = 1; myI < myList.length; myI++) {
+      var myA = myNetRep(myList[0]), myB = myNetRep(myList[myI]);
+      if (myA === myB) continue;
+      myNetAlias[myB] = myA;
+      var myC = myGet(+myKey.split(':')[0]);
+      myWarn.push('Signals ' + myA + ' and ' + myB + ' meet on pin ' + myC.label + '.' + myC.pins[+myKey.split(':')[1]].name + ', so they are one net (' + myA + ').');
+    }
+  });
+  Object.keys(myRaw).forEach(function(myKey) {
+    myMap[myKey] = [];
+    myRaw[myKey].forEach(function(myName) {
+      var myRep = myNetRep(myName);
+      if (myMap[myKey].indexOf(myRep) < 0) myMap[myKey].push(myRep);
+    });
+  });
+  return myMap;
+}
+
+var mySmallKinds = ['Resistor', 'Capacitor', 'Tantalum', 'LED', 'LED 0805', 'Battery', 'Battery THT', 'Switch'];
+
+function mySymbolSize(myC, myNets) {
+  var myLeft = Math.ceil(myC.pins.length / 2), myRight = myC.pins.length - myLeft;
+  var myNameL = 0, myNameR = 0, myNetL = 0, myNetR = 0, myConnL = 0, myConnR = 0;
+  myC.pins.forEach(function(myP, myI) {
+    var myList = myNets[myC.id + ':' + myI];
+    var myNet = (myList || [''])[0].length;
+    if (myI < myLeft) { myNameL = Math.max(myNameL, myP.name.length); myNetL = Math.max(myNetL, myNet); if (myList) myConnL++; }
+    else { myNameR = Math.max(myNameR, myP.name.length); myNetR = Math.max(myNetR, myNet); if (myList) myConnR++; }
+  });
+  var mySmall = myC.pins.length === 2 && mySmallKinds.indexOf(myC.kind) >= 0;
+  var myEdge = myPinLen + myStubLen + 20;
+  return {left:myLeft, small:mySmall, w:mySmall ? 20 : Math.max(80, Math.ceil(((myNameL + myNameR) * myCharW + 30) / 10) * 10), h:Math.max(myLeft, myRight, 1) * myPinGap,
+    extL:myEdge + 10 * Math.min(myConnL, 6) + myNetL * myCharW, extR:myEdge + 10 * Math.min(myConnR, 6) + myNetR * myCharW, extT:36, extB:10};
+}
+
+function myOverlap(myA, myB) {
+  var myGap = 20;
+  return myA.bx - myA.size.extL < myB.bx + myB.size.w + myB.size.extR + myGap && myB.bx - myB.size.extL < myA.bx + myA.size.w + myA.size.extR + myGap &&
+    myA.by - myA.size.extT < myB.by + myB.size.h + myB.size.extB + myGap && myB.by - myB.size.extT < myA.by + myA.size.h + myA.size.extB + myGap;
+}
+
+function myAnyOverlap(myParts) {
+  for (var myI = 0; myI < myParts.length; myI++) {
+    for (var myJ = myI + 1; myJ < myParts.length; myJ++) {
+      if (myOverlap(myParts[myI], myParts[myJ])) return true;
+    }
+  }
+  return false;
+}
+
+// keep the board arrangement: enlarge the board positions until no symbols overlap. Returns false if that never works.
+function myPlaceSymbols(myParts) {
+  for (var myScale = 1; myScale <= 60; myScale++) {
+    myParts.forEach(function(myP) {
+      myP.bx = Math.round((myP.c.x * myScale - myP.size.w / 2) / 10) * 10;
+      myP.by = Math.round((myP.c.y * myScale - myP.size.h / 2) / 10) * 10;
+    });
+    if (!myAnyOverlap(myParts)) return true;
+  }
+  var myX = 0, myY = 0, myRowH = 0;
+  myParts.forEach(function(myP) {
+    var myWide = myP.size.extL + myP.size.w + myP.size.extR + 40;
+    if (myX > 0 && myX + myWide > 1600) { myX = 0; myY += myRowH + 40; myRowH = 0; }
+    myP.bx = Math.round((myX + myP.size.extL) / 10) * 10;
+    myP.by = Math.round((myY + myP.size.extT) / 10) * 10;
+    myX += myWide;
+    myRowH = Math.max(myRowH, myP.size.extT + myP.size.h + myP.size.extB);
+  });
+  return false;
+}
+
+// the main board part (edge connectors) sits to the left of everything else
+function myPlaceBoardSymbol(myBrd, myOthers) {
+  var myLeft = 0, myTop = 0;
+  if (myOthers.length) {
+    myLeft = Math.min.apply(null, myOthers.map(function(myP) { return myP.bx - myP.size.extL; }));
+    myTop = Math.min.apply(null, myOthers.map(function(myP) { return myP.by - myP.size.extT; }));
+  }
+  myBrd.bx = Math.round((myLeft - 60 - myBrd.size.extR - myBrd.size.w) / 10) * 10;
+  myBrd.by = Math.round((myTop + myBrd.size.extT) / 10) * 10;
+}
+
+// pins 1..half run down the left side, the rest down the right side (same as the 3D view)
+function myPinDot(myP, myI) {
+  var myOnLeft = myI < myP.size.left;
+  var myRow = myOnLeft ? myI : myI - myP.size.left;
+  return {onLeft:myOnLeft, x:myOnLeft ? myP.bx - myPinLen : myP.bx + myP.size.w + myPinLen, y:myP.by + myPinGap / 2 + myRow * myPinGap};
+}
+
+// T~kind~x~y~rotation~color~font~size~weight~style~baseline~type~text~visible~anchor~id
+function myTextRec(myKind, myX, myY, myString, myAnchor) {
+  return ['T', myKind, myX, myY, 0, '#000080', 'Arial', '9pt', '', '', '', 'comment', myClean(myString), 1, myAnchor, myNextId(), 0, ''].join('~');
+}
+
+// the little symbols for two pin parts: resistor box, capacitor plates, LED triangle, battery plates
+function mySmallGraphics(myP) {
+  var myC = myP.c, myX = myP.bx, myY = myP.by + myPinGap / 2, myOut = [];
+  function myLine(myPoints, myWidth, myFill) {
+    myOut.push(['PL', myPoints, '#880000', myWidth, 0, myFill || 'none', myNextId(), 0].join('~'));
+  }
+  function myPts() { return Array.prototype.slice.call(arguments).join(' '); }
+  if (myC.kind === 'Resistor') {
+    myOut.push(['R', myX, myY - 4, '', '', 20, 8, '#880000', 1, 0, '#FFFFCC', myNextId(), 0, ''].join('~'));
+  }
+  if (myC.kind === 'Capacitor' || myC.kind === 'Tantalum') {
+    myLine(myPts(myX, myY, myX + 8, myY), 1);
+    myLine(myPts(myX + 8, myY - 8, myX + 8, myY + 8), 2);
+    myLine(myPts(myX + 12, myY - 8, myX + 12, myY + 8), 2);
+    myLine(myPts(myX + 12, myY, myX + 20, myY), 1);
+  }
+  if (/^LED/.test(myC.kind)) {
+    var myAnodeLeft = /^a/i.test(myC.pins[0].name);
+    var myBar = myAnodeLeft ? myX + 16 : myX + 4, myBase = myAnodeLeft ? myX + 4 : myX + 16;
+    myLine(myPts(myX, myY, myX + 4, myY), 1);
+    myLine(myPts(myX + 16, myY, myX + 20, myY), 1);
+    myLine(myPts(myBar, myY - 8, myBar, myY + 8), 2);
+    myLine(myPts(myBase, myY - 8, myBase, myY + 8, myBar, myY, myBase, myY - 8), 1, '#880000');
+  }
+  if (myC.kind === 'Switch') {
+    myLine(myPts(myX, myY, myX + 5, myY), 1);
+    myLine(myPts(myX + 5, myY, myX + 15, myY - 6), 1);
+    myLine(myPts(myX + 15, myY, myX + 20, myY), 1);
+  }
+  if (/^Battery/.test(myC.kind)) {
+    var myPlusLeft = myC.pins[0].name === '+';
+    myLine(myPts(myX, myY, myX + 8, myY), 1);
+    myLine(myPts(myX + 12, myY, myX + 20, myY), 1);
+    myLine(myPts(myX + 8, myY - (myPlusLeft ? 8 : 4), myX + 8, myY + (myPlusLeft ? 8 : 4)), 2);
+    myLine(myPts(myX + 12, myY - (myPlusLeft ? 4 : 8), myX + 12, myY + (myPlusLeft ? 4 : 8)), 2);
+  }
+  return myOut;
+}
+
+// attributes EasyEDA reads: package picks the PCB footprint, Supplier Part is the LCSC number
+// ---------- footprint state ----------
+// verified = name and UUID came from EasyEDA data, typed = name typed by the user, none = nothing
+// attributes EasyEDA reads: package picks the PCB footprint by name, Supplier Part is the LCSC number
+function myPartAttrs(myC) {
+  var myPrefix = (myC.label.match(/^[A-Za-z]+/) || ['U'])[0].toUpperCase();
+  var myAttrs = [];
+  if (myC.package) myAttrs.push('package', myClean(myC.package));
+  myAttrs.push('nameAlias', 'Value', 'Value', myClean(myC.value || myC.name), 'Contributor', 'Easy Web PCB Planner', 'spicePre', myPrefix);
+  if (myC.lcsc) myAttrs.push('BOM_Supplier Part', myClean(myC.lcsc), 'BOM_Supplier', 'LCSC', 'Supplier Part', myClean(myC.lcsc), 'Supplier', 'LCSC');
+  if (myC.mpn) myAttrs.push('BOM_Manufacturer Part', myClean(myC.mpn), 'Manufacturer Part', myClean(myC.mpn));
+  if (myC.mfr) myAttrs.push('BOM_Manufacturer', myClean(myC.mfr), 'Manufacturer', myClean(myC.mfr));
+  if (myC.tier) myAttrs.push('JLCPCB Part Class', myC.tier === 'Basic' ? 'Basic Part' : 'Extended Part');
+  if (!myC.isBoard) myAttrs.push('Board Position (mm)', 'x=' + Math.round(myC.x * 10) / 10 + ' y=' + Math.round(myC.y * 10) / 10 + ' rot=' + myC.rot);
+  [['Concept Name', myC.name], ['Voltage', myC.voltage], ['Protocol', myC.protocol], ['Notes', myC.notes]].forEach(function(myA) {
+    if (myA[1]) myAttrs.push(myA[0], myClean(myA[1]));
+  });
+  return myAttrs;
+}
+
+// LIB~x~y~attributes~rotation~importFlag~id~puuid~uuid~locked~bindPcbId~convertToPcb~addIntoBom
+// puuid is the UUID of the bound PCB footprint. It is only written when it came from real EasyEDA data.
+function myLibHead(myP) {
+  var myC = myP.c, myBound = myC.fpVerified && myC.package && myC.puuid;
+  return ['LIB', myP.bx, myP.by, myPartAttrs(myC).join('`') + '`', '', 0, myNextId(), myBound ? myC.puuid : '', myBound ? (myC.suuid || '') : '', 0, '',
+    myC.isBoard ? 'no' : 'yes', myC.isBoard ? 'no' : 'yes', '', myBound ? (myC.fpTime || '') : '', ''].join('~');
+}
+
+function myPartRec(myP) {
+  var myC = myP.c, myS = myP.size;
+  var myItems = [myLibHead(myP)];
+  if (myS.small) mySmallGraphics(myP).forEach(function(myRec) { myItems.push(myRec); });
+  else myItems.push(['R', myP.bx, myP.by, '', '', myS.w, myS.h, '#880000', 1, 0, '#FFFFCC', myNextId(), 0, ''].join('~'));
+  myItems.push(myTextRec('P', myP.bx, myP.by - 4, myC.label, 'start'));
+  myItems.push(myTextRec('N', myP.bx, myP.by - 16, myC.value || myC.name, 'start'));
+  myC.pins.forEach(function(myPin, myI) {
+    var myD = myPinDot(myP, myI);
+    var myAnchor = myD.onLeft ? 'start' : 'end';
+    var myNameShown = myS.small ? (/^(LED|Battery|Tantalum)/.test(myC.kind) ? '1' : '0') : '1';
+    var myNameX = myS.small ? (myD.onLeft ? myD.x + 2 : myD.x - 2) : (myD.onLeft ? myP.bx + 5 : myP.bx + myS.w - 5);
+    var myNameY = myS.small ? myD.y + 11 : myD.y + 3;
+    var myNumX = myD.onLeft ? myD.x + 2 : myD.x - 2;
+    // P~show~electric~number~x~y~rotation~id~locked ^^ dot ^^ line ^^ name ^^ number ^^ (no inverter circle) ^^ (no clock)
+    myItems.push(['P', 'show', 0, myI + 1, myD.x, myD.y, myD.onLeft ? 180 : 0, myNextId(), 0].join('~') +
+      '^^' + myD.x + '~' + myD.y +
+      '^^M ' + myD.x + ' ' + myD.y + ' h ' + (myD.onLeft ? myPinLen : -myPinLen) + '~#880000' +
+      '^^' + [myNameShown, myNameX, myNameY, 0, myClean(myPin.name), myAnchor, '', '9pt'].join('~') +
+      '^^' + ['1', myNumX, myD.y - 3, 0, myI + 1, myAnchor, '', '7pt'].join('~') + '^^~~^^~');
+  });
+  return myItems.join('#@$');
+}
+
+// ---------- wires between pins ----------
+// Every wire is checked, so it can never touch a wire of another net. Where no clean path exists
+// the two pins get a short wire and a net label instead (same label name = same net).
+function myBoxOf(myP) {
+  return {x1:myP.bx - myPinLen, x2:myP.bx + myP.size.w + myPinLen, y1:myP.by - 22, y2:myP.by + myP.size.h};
+}
+
+function mySegOf(myX1, myY1, myX2, myY2, myNet) {
+  return {x1:Math.min(myX1, myX2), y1:Math.min(myY1, myY2), x2:Math.max(myX1, myX2), y2:Math.max(myY1, myY2), net:myNet};
+}
+
+// 0 = apart, 1 = clean crossing, 2 = touching or overlapping (that would join two nets)
+function mySegRel(myS, myT) {
+  var mySH = myS.y1 === myS.y2, myTH = myT.y1 === myT.y2;
+  if (mySH && myTH) return myS.y1 === myT.y1 && myS.x1 <= myT.x2 && myT.x1 <= myS.x2 ? 2 : 0;
+  if (!mySH && !myTH) return myS.x1 === myT.x1 && myS.y1 <= myT.y2 && myT.y1 <= myS.y2 ? 2 : 0;
+  var myH = mySH ? myS : myT, myV = mySH ? myT : myS;
+  if (myV.x1 < myH.x1 || myV.x1 > myH.x2 || myH.y1 < myV.y1 || myH.y1 > myV.y2) return 0;
+  if (myV.x1 === myH.x1 || myV.x1 === myH.x2 || myH.y1 === myV.y1 || myH.y1 === myV.y2) return 2;
+  return 1;
+}
+
+function mySegInBox(myS, myB) {
+  return myS.x1 <= myB.x2 && myS.x2 >= myB.x1 && myS.y1 <= myB.y2 && myS.y2 >= myB.y1;
+}
+
+// returns -1 if the path is not allowed, otherwise a cost (short, few bends, few crossings)
+function myPathCost(myPts, myNet, myAcc, myBoxes) {
+  var myCost = 0, myCross = 0, myLast = myPts.length - 2;
+  for (var myI = 0; myI <= myLast; myI++) {
+    var myA = myPts[myI], myB = myPts[myI + 1];
+    var myLen = Math.abs(myA.x - myB.x) + Math.abs(myA.y - myB.y);
+    if (myLen === 0 || (myA.x !== myB.x && myA.y !== myB.y)) return -1;
+    myCost += myLen;
+    var myDx = Math.sign(myB.x - myA.x), myDy = Math.sign(myB.y - myA.y);
+    var myX1 = myA.x + (myI === 0 ? myDx : 0), myY1 = myA.y + (myI === 0 ? myDy : 0);
+    var myX2 = myB.x - (myI === myLast ? myDx : 0), myY2 = myB.y - (myI === myLast ? myDy : 0);
+    var myTrim = mySegOf(myX1, myY1, myX2, myY2, myNet);
+    for (var myK = 0; myK < myBoxes.length; myK++) if (mySegInBox(myTrim, myBoxes[myK])) return -1;
+    var myReal = mySegOf(myA.x, myA.y, myB.x, myB.y, myNet);
+    for (var myM = 0; myM < myAcc.length; myM++) {
+      if (myAcc[myM].net === myNet) continue;
+      var myRel = mySegRel(myReal, myAcc[myM]);
+      if (myRel === 2) return -1;
+      if (myRel === 1) myCross++;
+    }
+  }
+  return myCost + 20 * (myPts.length - 2) + 60 * myCross;
+}
+
+function myRouteCandidates(myA, myB, myBnd) {
+  var myOut = [], myM = myStubLen, myX, myY;
+  if (myA.y === myB.y && (myB.x - myA.x) * myA.dir >= 2 * myM && (myA.x - myB.x) * myB.dir >= 2 * myM) {
+    myOut.push([{x:myA.x, y:myA.y}, {x:Math.round((myA.x + myB.x) / 20) * 10, y:myA.y}, {x:myB.x, y:myB.y}]);
+  }
+  if (myA.y !== myB.y) {
+    for (myX = Math.min(myA.x, myB.x) - 120; myX <= Math.max(myA.x, myB.x) + 120; myX += 10) {
+      if ((myX - myA.x) * myA.dir >= myM && (myX - myB.x) * myB.dir >= myM) myOut.push([{x:myA.x, y:myA.y}, {x:myX, y:myA.y}, {x:myX, y:myB.y}, {x:myB.x, y:myB.y}]);
+    }
+  }
+  var myLanes = [myBnd.minY - 30, myBnd.maxY + 30];
+  for (myY = Math.min(myA.y, myB.y) - 100; myY <= Math.max(myA.y, myB.y) + 100; myY += 10) myLanes.push(myY);
+  for (var myI = 2; myI <= 8; myI++) {
+    for (var myJ = 2; myJ <= 8; myJ++) {
+      var myXa = myA.x + myA.dir * myI * 10, myXb = myB.x + myB.dir * myJ * 10;
+      if (myXa === myXb) continue;
+      myLanes.forEach(function(myLane) {
+        myOut.push([{x:myA.x, y:myA.y}, {x:myXa, y:myA.y}, {x:myXa, y:myLane}, {x:myXb, y:myLane}, {x:myXb, y:myB.y}, {x:myB.x, y:myB.y}]);
+      });
+    }
+  }
+  return myOut;
+}
+
+// removes points that sit in the middle of a straight run
+function myCleanPath(myPts) {
+  var myOut = [];
+  myPts.forEach(function(myP) {
+    var myN = myOut.length;
+    if (myN >= 2 && ((myOut[myN - 2].x === myOut[myN - 1].x && myOut[myN - 1].x === myP.x) || (myOut[myN - 2].y === myOut[myN - 1].y && myOut[myN - 1].y === myP.y))) myOut.pop();
+    myOut.push(myP);
+  });
+  return myOut;
+}
+
+// myNetPins: {netName: [{p:part, i:pinIndex}]}. Returns {wires, labelPins, links, wired}
+function myRouteAll(myParts, myNetPins, myBnd) {
+  var myBoxes = myParts.map(myBoxOf), myAcc = [], myDots = {}, myPairs = [], myWires = [], myLabelPins = {}, myNetOrder = Object.keys(myNetPins);
+  myNetOrder.forEach(function(myNet) {
+    myNetPins[myNet].forEach(function(myR) {
+      var myD = myPinDot(myR.p, myR.i), myDir = myD.onLeft ? -1 : 1;
+      myDots[myR.p.c.id + ':' + myR.i] = {x:myD.x, y:myD.y, dir:myDir, net:myNet, part:myR.p, i:myR.i};
+      myAcc.push(mySegOf(myD.x, myD.y, myD.x + myDir * myStubLen, myD.y, myNet));
+    });
+    for (var myJ = 1; myJ < myNetPins[myNet].length; myJ++) {
+      var myF = myNetPins[myNet][0], myT = myNetPins[myNet][myJ];
+      myPairs.push({net:myNet, a:myDots[myF.p.c.id + ':' + myF.i], b:myDots[myT.p.c.id + ':' + myT.i]});
+    }
+  });
+  myPairs.sort(function(myX, myY) {
+    return (Math.abs(myX.a.x - myX.b.x) + Math.abs(myX.a.y - myX.b.y)) - (Math.abs(myY.a.x - myY.b.x) + Math.abs(myY.a.y - myY.b.y));
+  });
+  var myWired = 0;
+  myPairs.forEach(function(myPair) {
+    var myBest = null, myBestCost = -1;
+    myRouteCandidates(myPair.a, myPair.b, myBnd).forEach(function(myPts) {
+      var myCost = myPathCost(myPts, myPair.net, myAcc, myBoxes);
+      if (myCost >= 0 && (myBestCost < 0 || myCost < myBestCost)) { myBest = myPts; myBestCost = myCost; }
+    });
+    if (!myBest) {
+      myLabelPins[myPair.a.part.c.id + ':' + myPair.a.i] = myPair.a;
+      myLabelPins[myPair.b.part.c.id + ':' + myPair.b.i] = myPair.b;
+      return;
+    }
+    myBest = myCleanPath(myBest);
+    for (var myI = 0; myI < myBest.length - 1; myI++) myAcc.push(mySegOf(myBest[myI].x, myBest[myI].y, myBest[myI + 1].x, myBest[myI + 1].y, myPair.net));
+    myWires.push({net:myPair.net, pts:myBest});
+    myWired++;
+  });
+  return {wires:myWires, labelPins:Object.keys(myLabelPins).map(function(myK) { return myLabelPins[myK]; }, myLabelPins), links:myPairs.length, wired:myWired};
+}
+
+// {netName: [{p, i}]} from the connections, one entry per pin, using the merged net names
+function myNetPinList(myParts) {
+  var myList = {};
+  myBoard.connections.forEach(function(myK) {
+    var myName = myNetOf(myK);
+    ['from', 'to'].forEach(function(mySide) {
+      var myP = myParts.find(function(myX) { return myX.c.id === myK[mySide]; }), myIdx = myK[mySide + 'Pin'];
+      if (!myP || myIdx == null || !myP.c.pins[myIdx]) return;
+      myList[myName] = myList[myName] || [];
+      if (!myList[myName].some(function(myR) { return myR.p === myP && myR.i === myIdx; })) myList[myName].push({p:myP, i:myIdx});
+    });
+  });
+  return myList;
+}
+
+// returns {text, warnings, parts, nets, links, wired, verified, typed, missing}
+function myBuildSchematic() {
+  mySyncBoard();
+  mySchemId = 0;
+  var myWarn = [], myShapes = [];
+  var myNets = myPinNets(myWarn);
+  var myParts = myBoard.components.filter(function(myC) { return myC.pins.length > 0; }).map(function(myC) {
+    return {c:myC, size:mySymbolSize(myC, myNets), bx:0, by:0};
+  });
+  var myNormal = myParts.filter(function(myP) { return !myP.c.isBoard; });
+  var myBrd = myParts.filter(function(myP) { return myP.c.isBoard; })[0];
+  var myVerified = [], myTyped = [], myMissing = [];
+  myNormal.forEach(function(myP) {
+    var myState = myFpState(myP.c);
+    (myState === 'verified' ? myVerified : myState === 'typed' ? myTyped : myMissing).push(myP.c);
+    if (myP.c.check) myWarn.push(myP.c.label + ': ' + myP.c.check);
+  });
+  if (!myPlaceSymbols(myNormal)) myWarn.push('The parts are too close together to copy the board layout, so they were placed in rows.');
+  if (myBrd) myPlaceBoardSymbol(myBrd, myNormal);
+
+  // shift everything so the drawing starts at 100, 100
+  var myMinX = 0, myMinY = 0, myMaxX = 200, myMaxY = 100;
+  if (myParts.length) {
+    myMinX = Math.min.apply(null, myParts.map(function(myP) { return myP.bx - myP.size.extL; }));
+    myMinY = Math.min.apply(null, myParts.map(function(myP) { return myP.by - myP.size.extT; }));
+    myMaxX = Math.max.apply(null, myParts.map(function(myP) { return myP.bx + myP.size.w + myP.size.extR; }));
+    myMaxY = Math.max.apply(null, myParts.map(function(myP) { return myP.by + myP.size.h + myP.size.extB; }));
+  }
+  var myDx = Math.round((100 - myMinX) / 10) * 10, myDy = Math.round((100 - myMinY) / 10) * 10;
+  myParts.forEach(function(myP) { myP.bx += myDx; myP.by += myDy; });
+  myMinX += myDx; myMaxX += myDx; myMinY += myDy; myMaxY += myDy;
+
+  myShapes.push(myTextRec('L', myMinX, myMinY - 40, 'Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)', 'start'));
+  myParts.forEach(function(myP) { myShapes.push(myPartRec(myP)); });
+
+  // wires between pins, net labels where no clean wire fits
+  var myRoute = myRouteAll(myParts, myNetPinList(myParts), {minY:myMinY, maxY:myMaxY});
+  var myLabelled = {};
+  myRoute.wires.forEach(function(myW) {
+    myShapes.push(['W', myW.pts.map(function(myPt) { return myPt.x + ' ' + myPt.y; }).join(' '), '#008800', 1, 0, 'none', myNextId(), 0].join('~'));
+    if (!myLabelled[myW.net]) {
+      myLabelled[myW.net] = true;
+      var myV = myW.pts[1], myBestRun = -1;
+      for (var myK = 1; myK < myW.pts.length - 1; myK++) {
+        var myRun = Math.abs(myW.pts[myK + 1].x - myW.pts[myK].x) + Math.abs(myW.pts[myK + 1].y - myW.pts[myK].y);
+        if (myRun > myBestRun) { myBestRun = myRun; myV = myW.pts[myK]; }
+      }
+      myShapes.push(['N', myV.x, myV.y, 0, '#0000FF', myW.net, myNextId(), 'start', myV.x + 2, myV.y - 3, 'Arial', '9pt', 0].join('~'));
+    }
+  });
+  myRoute.labelPins.forEach(function(myDot) {
+    var myEnd = myDot.x + myDot.dir * myStubLen;
+    myShapes.push(['W', myDot.x + ' ' + myDot.y + ' ' + myEnd + ' ' + myDot.y, '#008800', 1, 0, 'none', myNextId(), 0].join('~'));
+    myShapes.push(['N', myEnd, myDot.y, myDot.dir < 0 ? 180 : 0, '#0000FF', myDot.net, myNextId(), myDot.dir < 0 ? 'end' : 'start', myEnd + myDot.dir * 2, myDot.y, 'Arial', '9pt', 0].join('~'));
+  });
+
+  // requirements and silkscreen text become plain text lines under the drawing
+  var myLines = [];
+  myBoard.notes.forEach(function(myN) { myLines.push('REQ [' + myN.pri + '] ' + myN.text); });
+  myBoard.components.filter(myIsSilk).forEach(function(myC) { myLines.push('SILKSCREEN "' + myC.label + '" at x=' + myC.x + ' y=' + myC.y + ' mm'); });
+  myLines.forEach(function(myLine, myI) { myShapes.push(myTextRec('L', myMinX, myMaxY + 40 + myI * 16, myLine, 'start')); });
+
+  var myCw = Math.max(1200, Math.ceil((myMaxX + 200) / 100) * 100);
+  var myCh = Math.max(1200, Math.ceil((myMaxY + 100 + myLines.length * 16 + 100) / 100) * 100);
+  var myDoc = {
+    head:{docType:'1', editorVersion:'6.5.5', newgId:true, c_para:{'Prefix Start':'1'}, hasIdFlag:true, x:'0', y:'0', c_spiceCmd:null},
+    canvas:'CA~' + myCw + '~' + myCh + '~#FFFFFF~yes~#CCCCCC~10~' + myCw + '~' + myCh + '~line~10~pixel~5~0~0',
+    shape:myShapes,
+    BBox:{x:myMinX, y:myMinY - 40, width:myMaxX - myMinX, height:myMaxY - myMinY + 40 + myLines.length * 16},
+    colors:{}
+  };
+  var myNames = {};
+  Object.keys(myNets).forEach(function(myKey) { myNets[myKey].forEach(function(myName) { myNames[myName] = true; }); });
+  return {text:JSON.stringify(myDoc, null, 2), warnings:myWarn, parts:myParts.length, nets:Object.keys(myNames).length,
+    links:myRoute.links, wired:myRoute.wired, verified:myVerified, typed:myTyped, missing:myMissing};
+}
+
+function myFpLine(myList) {
+  var myBy = {};
+  myList.forEach(function(myC) { myBy[myC.package] = (myBy[myC.package] ? myBy[myC.package] + ', ' : '') + myC.label; });
+  return Object.keys(myBy).map(function(myK) { return myBy[myK] + ' (' + myK + ')'; }).join('; ');
+}
+
+function myExportEasyEda() {
+  var myOut = myBuildSchematic();
+  myDownload('easyeda-schematic.json', myOut.text, 'application/json');
+  myMsg('Exported an EasyEDA schematic: ' + myOut.parts + ' parts, ' + myOut.nets + ' nets.\n' +
+    'Connections: ' + myOut.wired + ' of ' + myOut.links + ' drawn as wires, the rest as net labels (same label name = same net).\n\n' +
+    'FOOTPRINTS\n' +
+    'Verified (real EasyEDA footprint name and UUID): ' + (myOut.verified.length ? myFpLine(myOut.verified) : 'none') + '\n' +
+    'Typed by you (name only, EasyEDA looks it up by name, not verified here): ' + (myOut.typed.length ? myFpLine(myOut.typed) : 'none') + '\n' +
+    'Still need a footprint: ' + (myOut.missing.length ? myOut.missing.map(function(myC) { return myC.label; }).join(', ') : 'none') + '\n\n' +
+    'In EasyEDA Standard: File > Open > EasyEDA Source, then Design > Convert Schematic to PCB.\n' +
+    'Parts that still need a footprint are listed there: click the part, then choose a footprint in the Footprint Manager.\n' +
+    'Or press Get footprints here first to fetch real footprints for parts with an LCSC number.\n' +
+    'Check that each symbol pin number matches the footprint pad number, especially for LEDs, diodes and batteries.\n' +
+    'A successful export does not prove the PCB conversion will work. Test it in EasyEDA.' +
+    (myOut.warnings.length ? '\n\nWarnings:\n' + myOut.warnings.join('\n') : ''));
+}
+
+// ---------- real footprint ids from EasyEDA ----------
+// EasyEDA's API answer for an LCSC part holds the real footprint name and UUID (packageDetail)
+// and the symbol with its pin numbers. The footprint has the pad numbers.
+function myEdaSplit(myText) {
+  var myOut = [], myDepth = 0, myStart = -1, myInStr = false, myBack = false;
+  for (var myI = 0; myI < myText.length; myI++) {
+    var myCh = myText[myI];
+    if (myInStr) {
+      if (myBack) myBack = false;
+      else if (myCh === '\\') myBack = true;
+      else if (myCh === '"') myInStr = false;
+      continue;
+    }
+    if (myCh === '"') myInStr = true;
+    else if (myCh === '{') { if (myDepth === 0) myStart = myI; myDepth++; }
+    else if (myCh === '}') {
+      myDepth--;
+      if (myDepth === 0 && myStart >= 0) { myOut.push(myText.substring(myStart, myI + 1)); myStart = -1; }
+    }
+  }
+  return myOut;
+}
+
+function myEdaDoc(myValue) {
+  return typeof myValue === 'string' ? JSON.parse(myValue) : (myValue || {});
+}
+
+function myEdaInfo(myData) {
+  var myR = myData.result || myData;
+  var myPd = myR.packageDetail || {};
+  var mySym = myEdaDoc(myR.dataStr), myFp = myEdaDoc(myPd.dataStr);
+  var myHead = mySym.head || {}, myPara = myHead.c_para || {};
+  var myInfo = {lcsc:String(myPara['Supplier Part'] || (myR.szlcsc && myR.szlcsc.number) || (myR.lcsc && myR.lcsc.number) || '').toUpperCase(),
+    title:myPd.title || myPara.package || '', puuid:myPd.uuid || myHead.puuid || '', suuid:myR.uuid || myHead.uuid || '', symPins:[], pads:[]};
+  (mySym.shape || []).forEach(function(myS) {
+    if (myS.indexOf('P~') !== 0) return;
+    var myPc = myS.split('^^'), myM = myPc[0].split('~'), myNumF = (myPc[4] || '').split('~');
+    myInfo.symPins.push({num:myNumF[4] ? myNumF[4] : myM[3], name:(myPc[3] || '').split('~')[4] || ''});
+  });
+  (myFp.shape || []).forEach(function(myS) {
+    if (myS.indexOf('PAD~') === 0) myInfo.pads.push(myS.split('~')[8]);
+  });
+  return myInfo;
+}
+
+function myNumSort(myA, myB) {
+  return String(myA).localeCompare(String(myB), undefined, {numeric:true});
+}
+
+function myApplyEdaInfo(myInfo) {
+  if (!myInfo.lcsc || !myInfo.title || !myInfo.puuid) return ['Skipped data that has no LCSC number, footprint name and footprint UUID.'];
+  var myLines = [], myHit = 0;
+  var mySymNums = myInfo.symPins.map(function(myP) { return myP.num; }).sort(myNumSort), myPads = myInfo.pads.slice().sort(myNumSort);
+  var myMatch = mySymNums.join(',') === myPads.join(',');
+  myBoard.components.forEach(function(myC) {
+    if (String(myC.lcsc || '').toUpperCase() !== myInfo.lcsc) return;
+    myHit++;
+    myC.package = myInfo.title;
+    myC.puuid = myInfo.puuid;
+    myC.suuid = myInfo.suuid;
+    myC.fpTime = '';
+    myC.fpVerified = true;
+    myC.fpHint = '';
+    myC.pads = myPads;
+    var myText = myC.label + ' (' + myInfo.lcsc + '): footprint ' + myInfo.title + ' set from EasyEDA data.';
+    myText += myMatch ? ' Symbol pins ' + mySymNums.join(',') + ' match footprint pads.' : ' WARNING: symbol pins (' + mySymNums.join(',') + ') differ from footprint pads (' + myPads.join(',') + '), check in EasyEDA.';
+    // use EasyEDA's pin names when they are the same names in another order, and keep every connection on the same pin
+    var mySymSorted = myInfo.symPins.slice().sort(function(myA, myB) { return myNumSort(myA.num, myB.num); });
+    if (mySymSorted.length === myC.pins.length) {
+      var myNew = mySymSorted.map(function(myS) {
+        return myC.pins.findIndex(function(myP) { return myP.name.toLowerCase() === myS.name.toLowerCase(); });
+      });
+      var myPerm = myNew.every(function(myV) { return myV >= 0; }) && myNew.filter(function(myV, myI) { return myNew.indexOf(myV) === myI; }).length === myNew.length;
+      if (myPerm && myNew.some(function(myV, myI) { return myV !== myI; })) {
+        var myOldPins = myC.pins;
+        myC.pins = myMakePins(myNew.map(function(myV) { return {name:myOldPins[myV].name, tht:myOldPins[myV].tht}; }));
+        myBoard.connections.forEach(function(myK) {
+          if (myK.from === myC.id && myK.fromPin != null) myK.fromPin = myNew.indexOf(myK.fromPin);
+          if (myK.to === myC.id && myK.toPin != null) myK.toPin = myNew.indexOf(myK.toPin);
+        });
+        myText += ' Pins reordered to EasyEDA numbering (connections kept on the same named pins).';
+      } else if (!myPerm) {
+        myText += ' EasyEDA pin names (' + mySymSorted.map(function(myS) { return myS.name; }).join(',') + ') differ from this page (' + myC.pins.map(function(myP) { return myP.name; }).join(',') + '). Pin NUMBERS decide which pad is used, so check that each pin has the function you expect (polarity for LEDs, diodes and batteries).';
+      }
+    } else {
+      myText += ' WARNING: EasyEDA symbol has ' + mySymSorted.length + ' pins, this part has ' + myC.pins.length + '.';
+    }
+    myLines.push(myText);
+  });
+  if (!myHit) myLines.push(myInfo.lcsc + ': no part on the board uses this LCSC number.');
+  return myLines;
+}
+
+async function myGetFootprints() {
+  var myCodes = [];
+  myBoard.components.forEach(function(myC) {
+    var myCode = String(myC.lcsc || '').toUpperCase();
+    if (myCode && !myC.fpVerified && myCodes.indexOf(myCode) < 0) myCodes.push(myCode);
+  });
+  if (!myCodes.length) { myMsg('Nothing to fetch: every part with an LCSC number already has a verified footprint (or no part has an LCSC number).'); return; }
+  myMsg('Asking easyeda.com for ' + myCodes.length + ' part(s) ...');
+  var myLines = [], myFailed = [];
+  for (var myI = 0; myI < myCodes.length; myI++) {
+    try {
+      var myRes = await fetch('https://easyeda.com/api/products/' + myCodes[myI] + '/components?version=6.4.19.5');
+      if (!myRes.ok) throw new Error('HTTP ' + myRes.status);
+      var myData = await myRes.json();
+      if (myData.success === false) throw new Error('part not found');
+      myLines = myLines.concat(myApplyEdaInfo(myEdaInfo(myData)));
+    } catch (myErr) {
+      myFailed.push(myCodes[myI]);
+    }
+  }
+  myRefresh();
+  myMsg((myLines.length ? myLines.join('\n') : 'No footprint data received.') +
+    (myFailed.length ? '\n\nCould not read EasyEDA data for: ' + myFailed.join(', ') + '.\nThe browser may block this request from this page. Manual way: open each link in a new tab, select all, copy, paste into the EasyEDA part data box and press Apply pasted data:\n' +
+      myFailed.map(function(myCode) { return 'https://easyeda.com/api/products/' + myCode + '/components'; }).join('\n') : '') +
+    (myLines.length ? '\n\nExport the schematic again to write these footprints.' : ''));
+}
+
+function myApplyPasted() {
+  var myBlocks = myEdaSplit(document.getElementById('myEdaText').value);
+  if (!myBlocks.length) { myMsg('Paste the text of https://easyeda.com/api/products/C17902/components (use your own LCSC number) into the box first.'); return; }
+  var myLines = [];
+  myBlocks.forEach(function(myText) {
+    try { myLines = myLines.concat(myApplyEdaInfo(myEdaInfo(JSON.parse(myText)))); }
+    catch (myErr) { myLines.push('Could not read one pasted block: ' + myErr.message); }
+  });
+  myRefresh();
+  myMsg(myLines.join('\n') + '\n\nExport the schematic again to write these footprints.');
+}
+
+// ---------- structure checks (this page only, not EasyEDA) ----------
+// Checks a schematic against the field layout in EasyEDA's format documentation. Returns a list of problems.
+function myValidateSchematic(myDoc) {
+  var myBad = [], myIds = {};
+  if (!myDoc.head || String(myDoc.head.docType) !== '1') myBad.push('head.docType is not "1"');
+  if (!Array.isArray(myDoc.shape)) return myBad.concat('shape is not a list');
+  myDoc.shape.forEach(function(myS) {
+    (myS.match(/\bgge\d+\b/g) || []).forEach(function(myId) {
+      if (myIds[myId]) myBad.push('duplicate id ' + myId);
+      myIds[myId] = true;
+    });
+    var myType = myS.split('~')[0];
+    if (myType === 'W' && myS.split('~').length < 7) myBad.push('W record has too few fields');
+    if (myType === 'N' && myS.split('~').length < 12) myBad.push('N (net label) record has too few fields');
+    if (myType !== 'LIB') return;
+    var myParts = myS.split('#@$'), myH = myParts[0].split('~'), myTag = myH[3] ? myH[3].split('`')[0] + '..' : 'LIB';
+    if (myH.length !== 13 && myH.length !== 16) myBad.push('LIB header has ' + myH.length + ' fields, EasyEDA uses 13 or 16');
+    var myAttr = (myH[3] || '').split('`'), myPkg = '';
+    for (var myI = 0; myI + 1 < myAttr.length; myI += 2) if (myAttr[myI] === 'package') myPkg = myAttr[myI + 1];
+    if (myAttr[0] === 'package' && !myAttr[1]) myBad.push('LIB has an empty package value');
+    if (myH[7] && !/^[0-9a-f]{32}$/.test(myH[7])) myBad.push('footprint puuid is not a 32 character id: ' + myH[7]);
+    if (myH[8] && !/^[0-9a-f]{32}$/.test(myH[8])) myBad.push('symbol uuid is not a 32 character id: ' + myH[8]);
+    if (myH[7] && !myPkg) myBad.push('LIB has a puuid but no package name');
+    if (myH[11] !== 'yes' && myH[11] !== 'no') myBad.push('convert_to_pcb field is not yes or no');
+    var myNums = [];
+    myParts.forEach(function(myItem) {
+      var myF = myItem.split('~');
+      if (myF[0] === 'T' && myF.length < 17) myBad.push('text record has too few fields');
+      if (myF[0] !== 'P') return;
+      var myPc = myItem.split('^^');
+      if (myPc.length !== 7) myBad.push('pin record has ' + myPc.length + ' parts, expected 7');
+      if (myPc[0].split('~').length < 8) myBad.push('pin header has too few fields');
+      myNums.push(myF[3]);
+    });
+    var myWanted = myNums.map(function(myV, myI) { return String(myI + 1); }).join(',');
+    if (myNums.length && myNums.slice().sort(myNumSort).join(',') !== myWanted) myBad.push('pin numbers are not 1..' + myNums.length + ' (' + myNums.join(',') + ')');
+  });
+  return myBad;
+}
+
+// a LIB record copied (shortened) from EasyEDA's own format documentation, as a check of the checker
+var myDocSample = 'LIB~0~0~package`R0201`nameAlias`Value(Ω)`BOM_Supplier Part``BOM_Supplier``Contributor`LCEDA_Lib`spicePre`R`spiceSymbolName`R_0201_US`BOM_Manufacturer Part``~~0~gge3fb2f834261e887c~b600ab0518154c0c9d2ed5ca96244c69~36be002046ee442daec3a30b0f22c9fe~0~~yes~yes#@$T~N~-5.96875~-8~0~#000080~Arial~~~~~comment~1k~1~start~gge167~0~#@$T~P~-5.96875~-14~0~#000080~Arial~~~~~comment~R?~1~start~gge169~0~#@$P~show~0~2~20~0~0~gge174~0^^20~0^^M 20 0 h -5~#800^^0~11~0~0~2~end~~~#800^^0~19~-4~0~2~start~~~#800^^0~18~0^^0~M 15 -3 L 12 0 L 15 3#@$P~show~0~1~-20~0~180~gge185~0^^-20~0^^M -20 0 h 5~#800^^0~-11~0~0~1~start~~~#800^^0~-19~-4~0~1~end~~~#800^^0~-18~0^^0~M -15 3 L -12 0 L -15 -3';
+
+// ---------- BOM ----------
+function myBomRows() {
+  var myRows = {}, myOrder = [];
+  myBoard.components.forEach(function(myC) {
+    if (myC.isBoard || myC.pins.length === 0) return;
+    var myComment = myC.value || myC.name;
+    var myKey = [myComment, myC.package || '', myC.lcsc || ''].join('|');
+    if (!myRows[myKey]) {
+      myRows[myKey] = {comment:myComment, refs:[], footprint:myC.package || '', lcsc:myC.lcsc || '', tier:myC.tier || ''};
+      myOrder.push(myKey);
+    }
+    myRows[myKey].refs.push(myC.label);
+  });
+  return myOrder.map(function(myKey) { return myRows[myKey]; });
+}
+
+function myCsvCell(myText) {
+  var myT = String(myText);
+  return /[",\n]/.test(myT) ? '"' + myT.replace(/"/g, '""') + '"' : myT;
+}
+
+// the columns JLCPCB asks for when you upload a BOM
+function myBomCsv(myRows) {
+  var myLines = ['Comment,Designator,Footprint,LCSC Part #'];
+  myRows.forEach(function(myR) { myLines.push([myR.comment, myR.refs.join(','), myR.footprint, myR.lcsc].map(myCsvCell).join(',')); });
+  return myLines.join('\n') + '\n';
+}
+
+function myBomText(myRows) {
+  return myRows.map(function(myR) {
+    return myR.refs.join(',') + ' | ' + myR.comment + ' | ' + (myR.footprint || 'NO FOOTPRINT') + ' | ' + (myR.lcsc || 'no LCSC #') + (myR.tier ? ' | ' + myR.tier : '');
+  }).join('\n');
+}
+
+function myExportBom() {
+  var myRows = myBomRows();
+  if (!myRows.length) { myMsg('No parts with pins yet, so the BOM is empty.'); return; }
+  myDownload('bom-jlcpcb.csv', myBomCsv(myRows), 'text/csv');
+  var myMissing = myRows.filter(function(myR) { return !myR.lcsc; }).length;
+  myMsg('BOM saved (bom-jlcpcb.csv, the JLCPCB upload columns).\n' + myBomText(myRows) +
+    (myMissing ? '\n' + myMissing + ' line(s) have no LCSC number. Pick them with Real part, or in EasyEDA with Shift+F.' : '') +
+    '\nBasic parts have no extra JLCPCB part fee. Blank means not checked.');
+}
+
+async function myCheckStock() {
+  var myCodes = [];
+  myBomRows().forEach(function(myR) { if (myR.lcsc && myCodes.indexOf(myR.lcsc) < 0) myCodes.push(myR.lcsc); });
+  if (!myCodes.length) { myMsg('No LCSC numbers on the board yet. Use Real part first.'); return; }
+  myMsg('Checking ' + myCodes.length + ' part(s) on jlcsearch.tscircuit.com ...');
+  var myLines = [];
+  for (var myI = 0; myI < myCodes.length; myI++) {
+    try {
+      var myRes = await fetch('https://jlcsearch.tscircuit.com/api/search?limit=5&full=true&q=' + encodeURIComponent(myCodes[myI]));
+      if (!myRes.ok) throw new Error('HTTP ' + myRes.status);
+      var myData = await myRes.json();
+      var myHit = (myData.components || []).find(function(myP) { return String(myP.lcsc).replace(/^C/i, '') === myCodes[myI].replace(/^C/i, ''); });
+      myLines.push(myCodes[myI] + ': ' + (myHit ? myHit.stock + ' in stock' + (myHit.price !== undefined && myHit.price !== null ? ', price ' + myHit.price : '') : 'not found in the in-stock index'));
+    } catch (myErr) {
+      myLines.push(myCodes[myI] + ': could not check (' + myErr.message + ')');
+    }
+  }
+  myMsg('Stock (jlcsearch.tscircuit.com):\n' + myLines.join('\n'));
+}
+
+function myDownload(myName, myText, myMime) {
+  var myLink = document.createElement('a');
+  myLink.href = URL.createObjectURL(new Blob([myText], {type:myMime}));
+  myLink.download = myName;
+  myLink.click();
+  URL.revokeObjectURL(myLink.href);
+}
+
+function mySaveProject() {
+  mySyncBoard();
+  myDownload((myBoard.name || 'project').replace(/[^a-z0-9]+/gi, '-') + '.json', JSON.stringify(myBoard), 'application/json');
+  myMsg('Saved the project file. Import JSON reads it back exactly. This file is for this page, not for EasyEDA.');
+}
+
+// ---------- EasyEDA import ----------
+// finds every "shape" array anywhere in the file (top level, dataStr, schematics, pcbs)
+function myFindDocs(myNode, myPath, myOut, myParent, myHolder, myKey, myWasString) {
+  if (!myNode || typeof myNode !== 'object') return;
+  if (Array.isArray(myNode.shape)) {
+    myOut.push({path:myPath || '/', shape:myNode.shape, node:myNode, parent:myParent || null, holder:myHolder || null, key:myKey, wasString:!!myWasString,
+      docType:typeof myNode.head === 'string' ? myNode.head.split('~')[0] : String((myNode.head && myNode.head.docType) || myNode.docType || ''),
+      desc:(myParent && typeof myParent.description === 'string') ? myParent.description : ''});
+  }
+  Object.keys(myNode).forEach(function(myName) {
+    var myVal = myNode[myName], myStr = false;
+    // some EasyEDA versions store dataStr as a JSON string. Parse it, but remember it was a string.
+    if (myName === 'dataStr' && typeof myVal === 'string' && myVal.charAt(0) === '{') {
+      try { myVal = JSON.parse(myVal); myStr = true; } catch (myErr) { return; }
+    }
+    if (myVal && typeof myVal === 'object') myFindDocs(myVal, myPath + '/' + myName, myOut, myNode, myNode, myName, myStr);
+  });
+}
+
+function myOnSegment(myX, myY, myA, myB) {
+  var myTol = 0.6;
+  return myX >= Math.min(myA[0], myB[0]) - myTol && myX <= Math.max(myA[0], myB[0]) + myTol &&
+    myY >= Math.min(myA[1], myB[1]) - myTol && myY <= Math.max(myA[1], myB[1]) + myTol;
+}
+
+function myOnPolyline(myX, myY, myPts) {
+  if (myPts.length === 1) return myOnSegment(myX, myY, myPts[0], myPts[0]);
+  for (var myI = 0; myI + 1 < myPts.length; myI++) {
+    if (myOnSegment(myX, myY, myPts[myI], myPts[myI + 1])) return true;
+  }
+  return false;
+}
+
+// schematic: LIB records become parts, W records become wires, wires touching pins become connections
+function myParseSchematic(myDoc, myTitle, myDocCount) {
+  var myB = myNewBoard();
+  myB.name = myTitle || 'Imported schematic';
+  myB.sourceFormat = 'schematic';
+  var myStats = {}, myLibs = [], myWires = [], myPins = [], myLabels = [], myBoardInfo = null;
+  myDoc.shape.forEach(function(myS) {
+    var myType = typeof myS === 'string' ? myS.split('~')[0] : 'OBJECT';
+    myStats[myType] = (myStats[myType] || 0) + 1;
+    if (typeof myS !== 'string') return;
+    if (myType === 'W') {
+      var myNums = myS.split('~')[1].trim().split(/\s+/).map(Number), myLine = [];
+      for (var myI = 0; myI + 1 < myNums.length; myI += 2) myLine.push([myNums[myI], myNums[myI + 1]]);
+      myWires.push(myLine);
+    }
+    if (myType === 'LIB' && myS.split('#@$')[0].indexOf('frame_lib') < 0) myLibs.push(myS);
+    if (myType === 'T' && myS.split('~')[1] === 'L') {
+      var myTitle2 = String(myS.split('~')[12] || '').match(/^Board: (.*) \(([\d.]+) x ([\d.]+) mm\)$/);
+      if (myTitle2) myBoardInfo = {name:myTitle2[1], w:+myTitle2[2], h:+myTitle2[3]};
+    }
+    if (myType === 'N') {
+      var myNf = myS.split('~');
+      myLabels.push({x:+myNf[1], y:+myNf[2], name:myNf[5] || ''});
+    }
+  });
+
+  var myParts = myLibs.map(function(myS, myIndex) {
+    var myItems = myS.split('#@$');
+    var myHead = myItems[0].split('~');
+    var myAttr = (myHead[3] || '').split('`'), myAttrs = {};
+    for (var myI = 0; myI + 1 < myAttr.length; myI += 2) myAttrs[myAttr[myI]] = myAttr[myI + 1];
+    var myRef = '', myName = '', myXs = [], myYs = [], myPinNames = [];
+    myItems.slice(1).forEach(function(myItem) {
+      var myF = myItem.split('~');
+      if (myF[0] === 'T' && myF[1] === 'P') myRef = myF[12] || '';
+      if (myF[0] === 'T' && myF[1] === 'N') myName = myF[12] || '';
+      if (myF[0] === 'P') {
+        var myPieces = myItem.split('^^');
+        var myMain = myPieces[0].split('~');
+        var myM = ((myPieces[2] || '').split('~')[0]).match(/M\s*(-?[\d.]+)\s+(-?[\d.]+)\s*([hv])\s*(-?[\d.]+)/);
+        var myA = [+myMain[4], +myMain[5]], myEnd = myA;
+        if (myM) {
+          myA = [+myM[1], +myM[2]];
+          myEnd = myM[3] === 'h' ? [myA[0] + +myM[4], myA[1]] : [myA[0], myA[1] + +myM[4]];
+        }
+        myPins.push({comp:myIndex, num:myMain[3], idx:myPinNames.length, a:myA, b:myEnd});
+        myPinNames.push(((myPieces[3] || '').split('~')[4]) || myMain[3]);
+        myXs.push(myA[0], myEnd[0]);
+        myYs.push(myA[1], myEnd[1]);
+      }
+    });
+    if (!myXs.length) { myXs = [+myHead[1]]; myYs = [+myHead[2]]; }
+    var myMinX = Math.min.apply(null, myXs), myMaxX = Math.max.apply(null, myXs);
+    var myMinY = Math.min.apply(null, myYs), myMaxY = Math.max.apply(null, myYs);
+    var myPos = String(myAttrs['Board Position (mm)'] || '').match(/x=(-?[\d.]+) y=(-?[\d.]+) rot=(-?[\d.]+)/);
+    var myHasConcept = !!myAttrs['Concept Name'];
+    return {ref:myRef || ('U' + (myIndex + 1)), name:myHasConcept ? myAttrs['Concept Name'] : (myName || myAttrs.package || 'Part'), value:myHasConcept ? myName : '',
+      attrs:myAttrs, puuid:myHead[7] || '', suuid:myHead[8] || '', pos:myPos ? {x:+myPos[1], y:+myPos[2], rot:+myPos[3]} : null, pins:myPinNames,
+      cx:(myMinX + myMaxX) / 2, cy:(myMinY + myMaxY) / 2, w:Math.max((myMaxX - myMinX) * myUnit, 6), h:Math.max((myMaxY - myMinY) * myUnit, 4)};
+  });
+
+  var myMinCx = Math.min.apply(null, myParts.map(function(myP) { return myP.cx; }));
+  var myMinCy = Math.min.apply(null, myParts.map(function(myP) { return myP.cy; }));
+  var myMaxX = 0, myMaxY = 0, myMadeComps = [];
+  myParts.forEach(function(myP) {
+    var myComp = {id:myB.nextId++, label:myP.ref, name:myP.name, w:myP.w, h:myP.h, x:(myP.cx - myMinCx) * myUnit + 20, y:(myP.cy - myMinCy) * myUnit + 15,
+      rot:0, notes:myP.attrs.Notes || '', voltage:myP.attrs.Voltage || '', protocol:myP.attrs.Protocol || '', pins:myMakePins(myP.pins.length ? myP.pins : 2),
+      package:myP.attrs.package || '', puuid:myP.puuid, suuid:myP.suuid, fpVerified:!!(myP.puuid && myP.attrs.package),
+      lcsc:myP.attrs['Supplier Part'] || myP.attrs['BOM_Supplier Part'] || '', mpn:myP.attrs['Manufacturer Part'] || myP.attrs['BOM_Manufacturer Part'] || '',
+      mfr:myP.attrs.Manufacturer || myP.attrs['BOM_Manufacturer'] || '', value:myP.value};
+    if (myP.pos) { myComp.x = myP.pos.x; myComp.y = myP.pos.y; myComp.rot = myP.pos.rot; }
+    var myItem = myCatalogFind(myComp.lcsc);
+    if (myItem) { myComp.kind = myItem.type; myComp.part = myItem.lcsc; myComp.tier = myItem.tier; myComp.check = (myPartTypes[myItem.type] || {}).check || ''; myComp.fpHint = myItem.hint || (myPartTypes[myItem.type] || {}).hint || ''; myComp.pads = (myPartTypes[myItem.type] || {}).pads || []; }
+    myMaxX = Math.max(myMaxX, myComp.x + myComp.w / 2);
+    myMaxY = Math.max(myMaxY, myComp.y + myComp.h / 2);
+    myB.components.push(myComp);
+    myMadeComps.push(myComp);
+  });
+  myB.width = Math.max(60, Math.ceil(myMaxX + 15));
+  myB.height = Math.max(40, Math.ceil(myMaxY + 15));
+  if (myBoardInfo) { myB.name = myBoardInfo.name; myB.width = myBoardInfo.w; myB.height = myBoardInfo.h; }
+
+  // union-find: pins and wires that touch end up in the same group (a net)
+  var myParent = [];
+  for (var myN = 0; myN < myPins.length + myWires.length + myLabels.length; myN++) myParent.push(myN);
+  function myRoot(myI) { while (myParent[myI] !== myI) myI = myParent[myI]; return myI; }
+  function myJoin(myI, myJ2) { myParent[myRoot(myI)] = myRoot(myJ2); }
+  myWires.forEach(function(myW, myWi) {
+    myPins.forEach(function(myPin, myPi) {
+      if (myW.some(function(myP) { return myOnSegment(myP[0], myP[1], myPin.a, myPin.b); })) myJoin(myPins.length + myWi, myPi);
+    });
+    myWires.forEach(function(myW2, myWj) {
+      if (myWj > myWi && (myW.some(function(myP) { return myOnPolyline(myP[0], myP[1], myW2); }) || myW2.some(function(myP) { return myOnPolyline(myP[0], myP[1], myW); }))) myJoin(myPins.length + myWi, myPins.length + myWj);
+    });
+  });
+  // a net label touches a pin or a wire, and labels with the same name are one net
+  var myLabelFirst = {}, myNetNames = {};
+  myLabels.forEach(function(myL, myLi) {
+    var myNode = myPins.length + myWires.length + myLi;
+    myPins.forEach(function(myPin, myPi) { if (myOnSegment(myL.x, myL.y, myPin.a, myPin.b)) myJoin(myNode, myPi); });
+    myWires.forEach(function(myW, myWi) { if (myOnPolyline(myL.x, myL.y, myW)) myJoin(myNode, myPins.length + myWi); });
+    if (myLabelFirst[myL.name] === undefined) myLabelFirst[myL.name] = myNode; else myJoin(myNode, myLabelFirst[myL.name]);
+  });
+  myLabels.forEach(function(myL, myLi) {
+    var myR2 = myRoot(myPins.length + myWires.length + myLi);
+    if (!myNetNames[myR2]) myNetNames[myR2] = myL.name;
+  });
+  var myNets = {};
+  myPins.forEach(function(myPin, myPi) {
+    var myR = myRoot(myPi);
+    (myNets[myR] = myNets[myR] || []).push(myPin);
+  });
+  var myNetNo = 0;
+  Object.keys(myNets).forEach(function(myKey) {
+    var myList = myNets[myKey], myFirst = myList[0];
+    var myPartner = myList.find(function(myPin) { return myPin.comp !== myFirst.comp; });
+    if (!myPartner) return;
+    myNetNo++;
+    // every pin of the net gets a connection. A pin on the same part as the first pin is joined to a pin of another part.
+    myList.forEach(function(myPin) {
+      if (myPin === myFirst) return;
+      var myHub = myPin.comp !== myFirst.comp ? myFirst : myPartner;
+      myB.connections.push({id:myB.nextId++, from:myMadeComps[myHub.comp].id, to:myMadeComps[myPin.comp].id, type:'Other', signal:myNetNames[myKey] || 'NET' + myNetNo, fromPin:myHub.idx, toPin:myPin.idx,
+        notes:myParts[myHub.comp].ref + ' pin ' + myHub.num + ' to ' + myParts[myPin.comp].ref + ' pin ' + myPin.num});
+    });
+  });
+  myB.stats = myStats;
+  myB.importNote = 'Found a schematic at ' + myDoc.path + ': ' + myMadeComps.length + ' parts, ' + myB.connections.length + ' connections.' +
+    (myDocCount > 1 ? ' Only the first of ' + myDocCount + ' sheets was imported.' : '') +
+    '\nThis file has no PCB layout. Parts were placed from schematic positions as concept blocks. Set connection types in the properties window.';
+  return myB;
+}
+
+function myParse(myText) {
+  var myOut = myParseRaw(myText);
+  myOut.components.forEach(myEnsurePins);
+  myEnsureBoardComp(myOut);
+  return myOut;
+}
+
+function myParseRaw(myText) {
+  var myJ = JSON.parse(myText);
+  if (Array.isArray(myJ.components) && !myJ.shape) return Object.assign(myNewBoard(), myJ);
+  var myDocs = [];
+  myFindDocs(myJ, '', myDocs);
+  if (!myDocs.length) throw new Error('No "shape" array found anywhere in this file. Is it an EasyEDA Standard export?');
+  var myPcb = myDocs.find(function(myD) { return myD.docType === '3'; }) || (myJ.myConcept ? myDocs[0] : null);
+  if (!myPcb) {
+    var mySch = myDocs.find(function(myD) { return myD.docType === '1'; }) || myDocs[0];
+    var myBs = myParseSchematic(mySch, myJ.title, myDocs.length);
+    myBs.originalDoc = myJ;
+    return myBs;
+  }
+  var myShapeList = myPcb.shape;
+  var myB = myNewBoard();
+  var myConceptData = myJ.myConcept || null;
+  if (!myConceptData && myPcb.desc && myPcb.desc.indexOf('myConcept:') === 0) {
+    try { myConceptData = JSON.parse(myPcb.desc.substring(10)); } catch (myErr) { myConceptData = null; }
+  }
+  var myPara = myPcb.node.head && myPcb.node.head.c_para;
+  if (!myConceptData && myPara && typeof myPara.myConcept === 'string') {
+    try { myConceptData = JSON.parse(myPara.myConcept); } catch (myErr) { myConceptData = null; }
+  }
+  var myHasConcept = !!myConceptData;
+  if (myHasConcept) Object.assign(myB, myConceptData);
+  myB.originalDoc = myJ;
+  var myStats = {};
+  myShapeList.forEach(function(myS) {
+    var myType = typeof myS === 'string' ? myS.split('~')[0] : 'OBJECT';
+    myStats[myType] = (myStats[myType] || 0) + 1;
+    if (myHasConcept && typeof myS === 'string' && (myS.indexOf('~ggemg') >= 0 || myS.indexOf('~myGen') >= 0)) return;
+    myB.rawShapes.push(myS);
+  });
+  myB.stats = myStats;
+
+  if (!myHasConcept) {
+    var myOutlinePts = [], myAllPts = [];
+    myB.rawShapes.forEach(function(myS) {
+      if (typeof myS !== 'string') return;
+      var myParts = myS.split('~');
+      if (myParts[0] === 'TRACK') {
+        var myNums = (myParts[4] || '').trim().split(/\s+/).map(Number);
+        for (var myI = 0; myI + 1 < myNums.length; myI += 2) {
+          var myPair = [myNums[myI], myNums[myI + 1]];
+          if (myParts[2] === '10') myOutlinePts.push(myPair);
+          myAllPts.push(myPair);
+        }
+      }
+      if (myParts[0] === 'PAD') myAllPts.push([+myParts[2], +myParts[3]]);
+    });
+    var myPts = myOutlinePts.length ? myOutlinePts : myAllPts;
+    myPts = myPts.filter(function(myP) { return isFinite(myP[0]) && isFinite(myP[1]); });
+    myB.hasOutline = myOutlinePts.length > 0;
+    myB.name = 'Imported EasyEDA board';
+    if (myPts.length) {
+      var myXs = myPts.map(function(myP) { return myP[0]; }), myYs = myPts.map(function(myP) { return myP[1]; });
+      myB.originX = Math.min.apply(null, myXs);
+      myB.originY = Math.min.apply(null, myYs);
+      myB.width = +((Math.max.apply(null, myXs) - myB.originX) * myUnit).toFixed(2) || 80;
+      myB.height = +((Math.max.apply(null, myYs) - myB.originY) * myUnit).toFixed(2) || 60;
+    }
+  }
+
+  // build drawable copper from the preserved raw records
+  myB.rawShapes.forEach(function(myS) {
+    if (typeof myS !== 'string') return;
+    var myParts = myS.split('~');
+    if (myParts[0] === 'TRACK' && (myParts[2] === '1' || myParts[2] === '2')) {
+      var myNums = (myParts[4] || '').trim().split(/\s+/).map(Number);
+      var myLine = [];
+      for (var myI = 0; myI + 1 < myNums.length; myI += 2) myLine.push([myToMm(myNums[myI], myB.originX), myToMm(myNums[myI + 1], myB.originY)]);
+      myB.imported.tracks.push({layer:myParts[2], pts:myLine});
+    }
+    if (myParts[0] === 'PAD') {
+      myB.imported.pads.push({x:myToMm(+myParts[2], myB.originX), y:myToMm(+myParts[3], myB.originY),
+        w:(+myParts[4] || 1) * myUnit, h:(+myParts[5] || 1) * myUnit, layer:myParts[6]});
+    }
+  });
+  return myB;
+}
+
+async function myImport(myEvent) {
+  var myFile = myEvent.target.files[0];
+  if (!myFile) return;
+  try {
+    var myText = await myFile.text();
+    myBoard = myParse(myText);
+    mySelected = null;
+    myFit();
+    myRefresh();
+    myDrawReport();
+    myMsg('Imported ' + myFile.name + (myBoard.importNote ? '\n' + myBoard.importNote : ''));
+  } catch (myErr) {
+    myMsg('Import failed: ' + myErr.message);
+  }
+  myEvent.target.value = '';
+}
+
+// ---------- round trip test ----------
+// net name -> sorted list of "ref.pin" ends
+function myNetSets(myBd, myOnlyPinned) {
+  var mySets = {};
+  myBd.connections.forEach(function(myK) {
+    var myA = myBd.components.find(function(myC) { return myC.id === myK.from; });
+    var myB = myBd.components.find(function(myC) { return myC.id === myK.to; });
+    if (!myA || !myB || myK.fromPin == null || myK.toPin == null) return;
+    var myName = myOnlyPinned ? myNetOf(myK) : myK.signal;
+    mySets[myName] = mySets[myName] || {};
+    mySets[myName][myA.label + '.' + myA.pins[myK.fromPin].name] = true;
+    mySets[myName][myB.label + '.' + myB.pins[myK.toPin].name] = true;
+  });
+  Object.keys(mySets).forEach(function(myName) { mySets[myName] = Object.keys(mySets[myName]).sort().join(' '); });
+  return mySets;
+}
+
+function myRoundTrip() {
+  try {
+    var myDiff = [];
+    function myCheck(myName, myA, myB) { if (myA !== myB) myDiff.push(myName + ': ' + myA + ' vs ' + myB); }
+    mySyncBoard();
+
+    // test 1: Save Project then Import must give the same board
+    var myP = myParse(JSON.stringify(myBoard));
+    myCheck('project components', myBoard.components.length, myP.components.length);
+    myCheck('project connections', myBoard.connections.length, myP.connections.length);
+
+    // test 2: the exported schematic must come back with the same parts, pin names and nets
+    var myBuilt = myBuildSchematic();
+    var myS = myParse(myBuilt.text);
+    // structure checks against the EasyEDA format documentation, also run on a LIB copied from that documentation
+    myValidateSchematic(JSON.parse(myBuilt.text)).forEach(function(myProblem) { myDiff.push('structure: ' + myProblem); });
+    myValidateSchematic({head:{docType:'1'}, shape:[myDocSample]}).forEach(function(myProblem) { myDiff.push('checker disagrees with EasyEDA sample: ' + myProblem); });
+    // no footprint name may be written unless it is verified or typed, and verified parts need pads that match the pins
+    myBoard.components.forEach(function(myC) {
+      if (myC.package && myC.fpVerified && !myC.puuid) myDiff.push(myC.label + ' is verified but has no footprint UUID');
+      if (myC.fpVerified && myC.pads && myC.pads.length && myC.pads.length !== myC.pins.length) myDiff.push(myC.label + ' has ' + myC.pins.length + ' pins but its footprint has ' + myC.pads.length + ' pads');
+    });
+    myCatalog.forEach(function(myItem) {
+      var myT = myPartTypes[myItem.type];
+      if (myT.package && !(myT.verified && myT.puuid)) myDiff.push('catalog ' + myItem.lcsc + ' carries an unverified footprint name');
+    });
+    myBoard.components.filter(function(myC) { return !myC.isBoard && myC.pins.length > 0; }).forEach(function(myC) {
+      var myD = myS.components.find(function(myX) { return myX.label === myC.label; });
+      if (!myD) { myDiff.push('schematic is missing part ' + myC.label); return; }
+      myCheck(myC.label + ' pin count', myC.pins.length, myD.pins.length);
+      myCheck(myC.label + ' footprint', myC.package || '', myD.package || '');
+      myCheck(myC.label + ' footprint uuid', myC.fpVerified ? myC.puuid : '', myD.puuid || '');
+      myCheck(myC.label + ' LCSC', myC.lcsc || '', myD.lcsc || '');
+      myCheck(myC.label + ' x', Math.round(myC.x * 10) / 10, myD.x);
+      myCheck(myC.label + ' y', Math.round(myC.y * 10) / 10, myD.y);
+      myCheck(myC.label + ' name', myClean(myC.name), myD.name);
+      myC.pins.forEach(function(myPin, myI) { if (myD.pins[myI]) myCheck(myC.label + ' pin ' + (myI + 1) + ' name', myPin.name, myD.pins[myI].name); });
+    });
+    myCheck('board name', myClean(myBoard.name), myS.name);
+    myCheck('board width', myBoard.width, myS.width);
+    myCheck('board height', myBoard.height, myS.height);
+    var myWant = myNetSets(myBoard, true), myGot = myNetSets(myS, false);
+    Object.keys(myWant).forEach(function(myName) {
+      myCheck('net ' + myName, myWant[myName], myGot[myName]);
+    });
+    var myExtra = Object.keys(myGot).filter(function(myName) { return !myWant[myName]; });
+    if (myExtra.length) myDiff.push('unexpected extra nets after import (a short circuit?): ' + myExtra.join(', '));
+    myMsg((myDiff.length ? 'Round trip FAILED:\n' + myDiff.join('\n') : 'Internal checks passed: project file and schematic come back (parts, footprints, LCSC numbers, positions, ' + Object.keys(myWant).length + ' nets, no shorts), and the structure matches the EasyEDA documentation sample.') +
+      '\nThis only tests this page against itself and the documented format. It does NOT prove EasyEDA accepts the file or converts it to a PCB: test that in EasyEDA Standard.');
+  } catch (myErr) {
+    myMsg('Round trip error: ' + myErr.message);
+  }
+}
+
+// ---------- handoff report ----------
+function myMakeReport() {
+  var myT = '# Engineering Handoff: ' + myBoard.name + '\n\n## 1. Board overview\n';
+  myT += '- Size: ' + myBoard.width + ' x ' + myBoard.height + ' mm, thickness ' + myBoard.thickness + ' mm\n';
+  myT += '- Components: ' + myBoard.components.length + ', functional connections: ' + myBoard.connections.length + '\n\n';
+  myT += '## 2. Component legend\n| Label | Component | Description |\n|---|---|---|\n';
+  myBoard.components.forEach(function(myC) { myT += '| ' + myC.label + ' | ' + myC.name + ' | ' + myC.notes + ' (' + myC.pins.length + ' pins) |\n'; });
+  myT += '\n### Bill of materials\n| Designator | Value | Footprint | LCSC # | JLCPCB |\n|---|---|---|---|---|\n';
+  myBomRows().forEach(function(myR) { myT += '| ' + myR.refs.join(', ') + ' | ' + myR.comment + ' | ' + (myR.footprint || 'none yet') + ' | ' + (myR.lcsc || 'none yet') + ' | ' + (myR.tier || '-') + ' |\n'; });
+  myBoard.components.filter(function(myC) { return myC.check; }).forEach(function(myC) { myT += '- CHECK ' + myC.label + ': ' + myC.check + '\n'; });
+  myT += '\n## 3. Power requirements\n';
+  myBoard.components.filter(function(myC) { return myC.voltage; }).forEach(function(myC) { myT += '- ' + myC.label + ' (' + myC.name + '): ' + myC.voltage + '\n'; });
+  myT += '\n## 4. Signal and communication connections (functional only, not routed)\n';
+  myBoard.connections.forEach(function(myK) {
+    myT += '- ' + myEndName(myK, 'from') + ' to ' + myEndName(myK, 'to') + ': ' + myK.type + ' / ' + myK.signal + (myK.notes ? ' (' + myK.notes + ')' : '') + '\n';
+  });
+  myT += '\n## 5. Physical placement (mm from board corner)\n';
+  myBoard.components.forEach(function(myC) { if (myC.isBoard) return; myT += '- ' + myC.label + ' at (' + myC.x + ', ' + myC.y + '), ' + myC.w + ' x ' + myC.h + ', rotation ' + myC.rot + '\n'; });
+  myT += '\n## 6. Special design constraints\n';
+  myBoard.notes.forEach(function(myN) { myT += '- [' + myN.pri + '] ' + myN.text + '\n'; });
+  myT += '\n## 7. Unresolved questions for the PCB designer\n';
+  myBoard.components.filter(function(myC) { return !myC.isBoard && myC.pins.length > 0 && !myC.package; }).forEach(function(myC) { myT += '- ' + myC.label + ' (' + myC.name + ') has no footprint yet.\n'; });
+  myT += '- Pin assignments of conceptual components are not defined.\n';
+  myT += '- No copper has been routed. Every connection above is a requirement, not a trace.\n';
+  myT += '- Placement is a suggestion only and cannot be verified by this tool.\n';
+  myBoard.components.filter(function(myC) { return !myC.voltage && !myC.protocol && !myC.isBoard && myC.pins.length > 0; }).forEach(function(myC) {
+    myT += '- ' + myC.label + ' (' + myC.name + ') has no voltage or protocol listed.\n';
+  });
+  return myT;
+}
+
+// ---------- LLM commands (see llm-prompt-prep.txt) ----------
+function myNum(myValue, myFallback) {
+  var myN = parseFloat(myValue);
+  return isNaN(myN) ? myFallback : myN;
+}
+
+function myFindComp(myRef) {
+  var myText = String(myRef).trim();
+  var myC = myBoard.components.find(function(myX) { return myX.label === myText; }) ||
+    myBoard.components.find(function(myX) { return myX.label.toLowerCase() === myText.toLowerCase(); });
+  if (!myC) throw new Error('no component "' + myText + '". Existing: ' + myBoard.components.map(function(myX) { return myX.label; }).join(', '));
+  return myC;
+}
+
+function myPinOf(myComp, mySpec) {
+  var myIdx = null;
+  if (typeof mySpec === 'number') {
+    myIdx = mySpec - 1;
+  } else {
+    myIdx = myPinIndex(myComp, String(mySpec));
+    if (myIdx === null) myIdx = myComp.pins.findIndex(function(myP) { return myP.name.toLowerCase() === String(mySpec).toLowerCase(); });
+    if (myIdx < 0) myIdx = null;
+  }
+  if (myIdx === null || !myComp.pins[myIdx]) throw new Error('no pin "' + mySpec + '" on ' + myComp.label + '. Pins: ' + myComp.pins.map(function(myP, myI) { return (myI + 1) + '=' + myP.name; }).join(', '));
+  return myIdx;
+}
+
+// "A.D8/SCK" = pin by name, "A#4" = pin number 4 (numbers start at 1), "A" = whole component
+function myTarget(myText) {
+  var myS = String(myText).trim();
+  var myHash = myS.indexOf('#'), myDot = myS.indexOf('.');
+  var mySplit = (myHash > 0 && (myDot < 0 || myHash < myDot)) ? myHash : myDot;
+  var myComp = myFindComp(mySplit > 0 ? myS.substring(0, mySplit) : myS);
+  var myPin = null;
+  if (mySplit > 0) {
+    var myRest = myS.substring(mySplit + 1);
+    myPin = myS.charAt(mySplit) === '#' ? myPinOf(myComp, parseInt(myRest)) : myPinOf(myComp, myRest);
+  }
+  return {comp:myComp, pin:myPin};
+}
+
+function myEndRef(myK, mySide) {
+  var myC = myGet(myK[mySide]), myIdx = myK[mySide + 'Pin'];
+  if (myIdx == null || !myC.pins[myIdx]) return myC.label;
+  var myName = myC.pins[myIdx].name;
+  var myUnique = myName && myName.indexOf('#') < 0 && myC.pins.filter(function(myP) { return myP.name === myName; }).length === 1;
+  return myC.label + (myUnique ? '.' + myName : '#' + (myIdx + 1));
+}
+
+function myFixType(myType) {
+  var myMatch = Object.keys(myTypeColors).find(function(myT) { return myT.toLowerCase() === String(myType).toLowerCase(); });
+  return myMatch || 'Other';
+}
+
+function myFindConn(myA) {
+  var myK = myA.id !== undefined ? myBoard.connections.find(function(myX) { return myX.id === myA.id; }) :
+    myBoard.connections.find(function(myX) { return myX.signal === myA.signal; });
+  if (!myK) throw new Error('no connection ' + (myA.id !== undefined ? 'id ' + myA.id : 'with signal "' + myA.signal + '"'));
+  return myK;
+}
+
+function myPoints(myList) {
+  return (myList || []).map(function(myP) { return Array.isArray(myP) ? {x:+myP[0], y:+myP[1]} : {x:+myP.x, y:+myP.y}; });
+}
+
+function myResizePins(myC, myArg) {
+  if (Array.isArray(myArg)) {
+    myC.pins = myMakePins(myArg);
+  } else {
+    var myCount = Math.min(64, Math.max(0, parseInt(myArg) || 0));
+    while (myC.pins.length > myCount) myC.pins.pop();
+    while (myC.pins.length < myCount) myC.pins.push({name:String(myC.pins.length + 1), tht:false});
+  }
+  myBoard.connections.forEach(function(myK) {
+    if (myK.from === myC.id && myK.fromPin >= myC.pins.length) myK.fromPin = null;
+    if (myK.to === myC.id && myK.toPin >= myC.pins.length) myK.toPin = null;
+  });
+}
+
+function myCheckColor(myValue) {
+  if (!/^#[0-9a-fA-F]{6}$/.test(String(myValue))) throw new Error('color must look like #33cc33');
+  return String(myValue);
+}
+
+var myActions = {
+  clear: function() {
+    var myBrd = myBoard.components.find(function(myC) { return myC.isBoard; });
+    myBrd.pins = [];
+    myBoard.components = [myBrd];
+    myBoard.connections = [];
+    myBoard.notes = [];
+    return 'board cleared (size kept)';
+  },
+  setBoard: function(myA) {
+    if (myA.name !== undefined) myBoard.name = String(myA.name);
+    myBoard.width = myNum(myA.width, myBoard.width);
+    myBoard.height = myNum(myA.height, myBoard.height);
+    myBoard.thickness = myNum(myA.thickness, myBoard.thickness);
+    return 'board ' + myBoard.width + ' x ' + myBoard.height + ' mm';
+  },
+  addComponent: function(myA) {
+    var myItem = myA.part !== undefined ? myNeedPart(myA.part) : null;
+    var myPins = myA.pins === undefined ? 4 : myA.pins;
+    var myNoPins = Array.isArray(myPins) ? myPins.length === 0 : !(myPins > 0);
+    var myLabel = myA.label !== undefined ? String(myA.label) : (myNoPins ? String(myA.name || 'text') : null);
+    if (myLabel !== null && !myNoPins && myBoard.components.some(function(myC) { return myC.label === myLabel; })) throw new Error('label ' + myLabel + ' already exists');
+    var myC = myNewComponent(String(myA.name || (myNoPins ? 'Silkscreen text' : 'Part')), myNum(myA.w, myNoPins ? 20 : 12), myNum(myA.h, myNoPins ? 4 : 12),
+      myNum(myA.x, myBoard.width / 2), myNum(myA.y, myBoard.height / 2), myA.notes, myA.voltage, myA.protocol, myPins);
+    if (myLabel !== null) myC.label = myLabel;
+    if (myItem) { var myKeep = myC.label; myApplyPart(myC, myItem); if (myA.label !== undefined) myC.label = myKeep; }
+    myC.rot = myNum(myA.rot, 0);
+    if (myA.color !== undefined) myC.color = myCheckColor(myA.color);
+    return 'added ' + (myNoPins ? 'silkscreen text "' + myC.label + '"' : myC.label + ' (' + myC.pins.length + ' pins)');
+  },
+  updateComponent: function(myA) {
+    var myC = myFindComp(myA.ref), mySet = myA.set || {};
+    Object.keys(mySet).forEach(function(myKey) {
+      if (['w', 'h', 'x', 'y', 'rot'].indexOf(myKey) >= 0) myC[myKey] = myNum(mySet[myKey], myC[myKey]);
+      else if (['name', 'notes', 'voltage', 'protocol', 'package', 'lcsc', 'value'].indexOf(myKey) >= 0) myC[myKey] = String(mySet[myKey]);
+      else if (myKey === 'part') myUsePart(myC, mySet[myKey]);
+      else if (myKey === 'color') myC.color = myCheckColor(mySet[myKey]);
+      else if (myKey === 'label') {
+        if (!myIsSilk(myC) && myBoard.components.some(function(myX) { return myX !== myC && myX.label === String(mySet[myKey]); })) throw new Error('label ' + mySet[myKey] + ' already exists');
+        myC.label = String(mySet[myKey]);
+      } else throw new Error('unknown field "' + myKey + '"');
+    });
+    return 'updated ' + myC.label;
+  },
+  setPins: function(myA) {
+    var myC = myFindComp(myA.ref);
+    myResizePins(myC, myA.pins);
+    return myC.label + ' now has ' + myC.pins.length + ' pins';
+  },
+  updatePin: function(myA) {
+    var myC = myFindComp(myA.ref), myPin = myC.pins[myPinOf(myC, myA.pin)], mySet = myA.set || {};
+    if (mySet.name !== undefined) myPin.name = String(mySet.name);
+    if (mySet.tht !== undefined) myPin.tht = !!mySet.tht;
+    if (mySet.x !== undefined && mySet.y !== undefined) { myPin.moved = true; myPin.lx = +mySet.x; myPin.ly = +mySet.y; }
+    return 'updated pin ' + myA.pin + ' of ' + myC.label;
+  },
+  removeComponent: function(myA) {
+    var myC = myFindComp(myA.ref);
+    if (myC.isBoard) throw new Error('the main board cannot be removed');
+    myBoard.components = myBoard.components.filter(function(myX) { return myX !== myC; });
+    myBoard.connections = myBoard.connections.filter(function(myK) { return myK.from !== myC.id && myK.to !== myC.id; });
+    return 'removed ' + myC.label;
+  },
+  addConnection: function(myA) {
+    var myFrom = myTarget(myA.from), myTo = myTarget(myA.to);
+    if (myFrom.comp === myTo.comp) throw new Error('from and to are the same component');
+    var myType = myFixType(myA.type || 'Other');
+    var myK = myMakeConnection(myFrom.comp.id, myFrom.pin, myTo.comp.id, myTo.pin, myType, String(myA.signal || myType), String(myA.notes || ''), myPoints(myA.waypoints));
+    return 'connected ' + myEndName(myK, 'from') + ' to ' + myEndName(myK, 'to') + ' (id ' + myK.id + ')';
+  },
+  updateConnection: function(myA) {
+    var myK = myFindConn(myA), mySet = myA.set || {};
+    Object.keys(mySet).forEach(function(myKey) {
+      if (myKey === 'from' || myKey === 'to') { var myT = myTarget(mySet[myKey]); myK[myKey] = myT.comp.id; myK[myKey + 'Pin'] = myT.pin; }
+      else if (myKey === 'type') myK.type = myFixType(mySet[myKey]);
+      else if (myKey === 'signal' || myKey === 'notes') myK[myKey] = String(mySet[myKey]);
+      else if (myKey === 'waypoints') myK.waypoints = myPoints(mySet[myKey]);
+      else throw new Error('unknown field "' + myKey + '"');
+    });
+    return 'updated connection ' + myK.id;
+  },
+  removeConnection: function(myA) {
+    var myK = myFindConn(myA);
+    myBoard.connections = myBoard.connections.filter(function(myX) { return myX !== myK; });
+    return 'removed connection ' + myK.id;
+  },
+  setWaypoints: function(myA) {
+    var myK = myFindConn(myA);
+    myK.waypoints = myPoints(myA.points);
+    return 'connection ' + myK.id + ' has ' + myK.waypoints.length + ' nodes';
+  },
+  addNote: function(myA) {
+    myBoard.notes.push({text:String(myA.text), pri:['High', 'Medium', 'Low'].indexOf(myA.priority) >= 0 ? myA.priority : 'Medium'});
+    return 'requirement added';
+  }
+};
+
+function myLlmState() {
+  mySyncBoard();
+  return {
+    board:{name:myBoard.name, width:myBoard.width, height:myBoard.height, thickness:myBoard.thickness},
+    components:myBoard.components.map(function(myC) {
+      var myOut = {ref:myC.label, name:myC.name, x:myC.x, y:myC.y, w:myC.w, h:myC.h, rot:myC.rot, notes:myC.notes, voltage:myC.voltage, protocol:myC.protocol};
+      if (myC.isBoard) myOut.isBoard = true;
+      if (myC.part) myOut.part = myC.part;
+      if (myC.value) myOut.value = myC.value;
+      if (myC.package) myOut.package = myC.package;
+      if (myIsSilk(myC)) myOut.silkscreenText = true;
+      if (myC.color) myOut.color = myC.color;
+      myOut.pins = myC.pins.map(function(myP, myI) {
+        var myL = myPinLocal(myC, myI);
+        return {n:myI + 1, name:myP.name, tht:!!myP.tht, x:Math.round(myL.x * 10) / 10, y:Math.round(myL.y * 10) / 10};
+      });
+      return myOut;
+    }),
+    connections:myBoard.connections.map(function(myK) {
+      return {id:myK.id, from:myEndRef(myK, 'from'), to:myEndRef(myK, 'to'), type:myK.type, signal:myK.signal, notes:myK.notes,
+        waypoints:(myK.waypoints || []).map(function(myP) { return [myP.x, myP.y]; })};
+    }),
+    requirements:myBoard.notes.map(function(myN) { return {text:myN.text, priority:myN.pri}; })
+  };
+}
+
+function myLlmSnapshot() {
+  return JSON.stringify({name:myBoard.name, width:myBoard.width, height:myBoard.height, thickness:myBoard.thickness,
+    components:myBoard.components, connections:myBoard.connections, notes:myBoard.notes, nextId:myBoard.nextId});
+}
+
+function myLlmSend() {
+  var myText = document.getElementById('myLlmText').value.trim();
+  if (!myText) { myMsg('Paste the LLM commands first.'); return; }
+  if (/^PROMPT PREP/i.test(myText)) { myMsg('The box still holds the LLM prompt. Paste your LLM reply (the JSON) over it, then press Send.'); return; }
+  var myData;
+  try {
+    var myStart = myText.search(/[\[{]/);
+    var myEnd = Math.max(myText.lastIndexOf('}'), myText.lastIndexOf(']'));
+    myData = JSON.parse(myText.substring(myStart, myEnd + 1));
+  } catch (myErr) {
+    myMsg('That is not valid JSON: ' + myErr.message);
+    return;
+  }
+  var myList = Array.isArray(myData) ? myData : (Array.isArray(myData.actions) ? myData.actions : (myData.do ? [myData] : null));
+  if (!myList) { myMsg('Expected {"actions":[...]} or a list of actions.' + (myData.message ? '\nLLM says: ' + myData.message : '')); return; }
+  myUndoText = myLlmSnapshot();
+  var myResults = [];
+  myList.forEach(function(myAction, myI) {
+    try {
+      if (!myActions[myAction.do]) throw new Error('unknown action "' + myAction.do + '"');
+      myResults.push('OK ' + (myI + 1) + ' ' + myAction.do + ': ' + myActions[myAction.do](myAction));
+    } catch (myErr) {
+      myResults.push('ERROR ' + (myI + 1) + ' ' + myAction.do + ': ' + myErr.message);
+    }
+  });
+  if (!myGet(mySelected)) mySelected = null;
+  myToPick = null;
+  myBoard.components.forEach(myEnsurePins);
+  myRefresh();
+  myMsg((myData.message ? 'LLM says: ' + myData.message + '\n' : '') + myResults.join('\n') + '\n(Undo Send restores the board from before this Send.)');
+}
+
+function myLlmUndo() {
+  if (!myUndoText) { myMsg('Nothing to undo.'); return; }
+  Object.assign(myBoard, JSON.parse(myUndoText));
+  myBoard.components.forEach(myEnsurePins);
+  myUndoText = '';
+  mySelected = null;
+  myToPick = null;
+  myRefresh();
+  myMsg('Restored the board from before the last Send.');
+}
+
+function myCopyFallback(myText) {
+  var myBox = document.createElement('textarea');
+  myBox.value = myText;
+  document.body.appendChild(myBox);
+  myBox.select();
+  document.execCommand('copy');
+  document.body.removeChild(myBox);
+  myMsg('Board state copied. Paste it to your LLM with your request.');
+}
+
+var myPromptUrls = ['llm-prompt-prep.txt', 'https://raw.githubusercontent.com/hpssjellis/easy-web-pcb-planner/main/llm-prompt-prep.txt'];
+
+async function myLoadPrompt() {
+  var myText = '';
+  for (var myI = 0; myI < myPromptUrls.length && !myText; myI++) {
+    try {
+      var myRes = await fetch(myPromptUrls[myI]);
+      if (myRes.ok) myText = await myRes.text();
+    } catch (myErr) {}
+  }
+  if (!myText) { myMsg('Could not load llm-prompt-prep.txt. Check your internet connection.'); return; }
+  var myBox = document.getElementById('myLlmText');
+  myBox.value = myText;
+  myBox.focus();
+  myBox.select();
+  var myCopied = false;
+  try { await navigator.clipboard.writeText(myText); myCopied = true; } catch (myErr) {}
+  myMsg('Loaded the LLM prompt (' + myText.length + ' characters) into the box' + (myCopied ? ' and copied it.' : '. Press Ctrl+C to copy it.') +
+    '\nPaste it to your LLM, then add the board state (Copy board state) and your request.\nPaste the reply over this text before pressing Send.');
+}
+
+function myLlmCopyState() {
+  var myText = JSON.stringify(myLlmState(), null, 1);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(myText).then(function() { myMsg('Board state copied. Paste it to your LLM with your request.'); }, function() { myCopyFallback(myText); });
+  } else {
+    myCopyFallback(myText);
+  }
+}
+
+// ---------- start ----------
+var myTypeSelect = document.getElementById('myType');
+Object.keys(myTypeColors).forEach(function(myName) {
+  var myOpt = document.createElement('option');
+  myOpt.textContent = myName;
+  myTypeSelect.appendChild(myOpt);
+});
+var myPreSelect = document.getElementById('myPre');
+myPrebuilds.forEach(function(myP, myI) {
+  var myOpt = document.createElement('option');
+  myOpt.value = myI;
+  myOpt.textContent = myP.name;
+  myPreSelect.appendChild(myOpt);
+});
+myPreSelect.value = 1;
+document.getElementById('myAddType').innerHTML = myTypeOptions('', '(part type)');
+myFillAddParts();
+document.getElementById('myView').addEventListener('pointerdown', myDown, true);
+myResize();
+myLoadPrebuild(1);
+myAnimate();
+</script>
+</body>
+</html>
