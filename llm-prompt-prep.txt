@@ -79,7 +79,7 @@ LAYOUT RULES OF THUMB
 - Put parts that talk a lot (for example a sensor and its controller) close together.
 - Keep radios and antennas near an edge. Keep power parts away from analog inputs.
 - Use catalog parts (part) for resistors, capacitors, LEDs, a coin cell holder and a header whenever one fits.
-- Two pin catalog parts: resistors and capacitors use pins "1" and "2". LEDs use "K" (cathode, pin 1) and "A" (anode, pin 2).
+- Two pin catalog parts: resistors and capacitors use pins "1" and "2". 1206 LEDs use "K" (cathode, pin 1) and "A" (anode, pin 2), the 0805 blue LED uses "A" (pin 1) and "K" (pin 2).
   The battery holder uses "+" (pin 1) and "-" (pin 2). Connect with names, for example "LED1.A" or "BT1.+".
 - Use SMD (tht false) for modules with castellated pads and THT (tht true) for headers, connectors and battery holders.
 - Name pins with the real pin names from the datasheet when you know them.
@@ -104,7 +104,7 @@ Resistor (pins 1,2; footprint R1206 is a verified EasyEDA footprint):
   "part":"C17900"  100k  (Basic)
   "part":"C17927"  1M  (Basic)
 
-Capacitor (pins 1,2; footprint is set by Get footprints):
+Capacitor (pins 1,2; footprint C1206 is a verified EasyEDA footprint):
   "part":"C24497"  100nF  (Basic)
   "part":"C346241"  470nF
   "part":"C1848"  1uF
@@ -122,6 +122,16 @@ Battery (pins +,-; footprint is set by Get footprints):
 
 Connector (pins 1,2; footprint is set by Get footprints):
   "part":"C49661"  1x2
+
+Parts with verified EasyEDA footprints (no Get footprints needed):
+  Tantalum (pins +,-):        "part":"C7171"  10uF 16V case A  (Basic)
+  LED 0805 (pins A,K):        "part":"C108412"  Blue  (pin 1 is A, pin 2 is K)
+  Battery THT (pins +,-):     "part":"C70376"  CR2032 through hole holder
+  Trimpot (pins 1,W,3):       "part":"C116281"  10k 3386P, W is the wiper
+  Switch (pins 1,2):          "part":"C118141"  tactile SMD 6.2x3.6
+  Header 2x2 (pins 1,2,3,4):  "part":"C66690"  2.54mm male
+  IDC 2x3 (pins 1..6):        "part":"C11214"  2.54mm box header
+Prefer these verified parts over the unverified ones (1206 LEDs, C70377, C49661) when either fits.
 
 EXAMPLE 1 - from a blank board (the user asked: "coin cell, 1k resistor and red LED on a small board, add a title")
 ```json
