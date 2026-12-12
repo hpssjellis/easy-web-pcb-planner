@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v012</title>
+<title>Software to PCB Bridge v014</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v012</b>
+  <b>Software to PCB Bridge v014</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -599,12 +599,12 @@ var myCatalog = [
   {type:'LED', value:'White', text:'LED white 1206', lcsc:'C71796', mfr:'KENTO', mpn:'KT-1206W', tier:''},
   {type:'Battery', value:'CR2032', text:'Battery holder CR2032 SMD', lcsc:'C70377', mfr:'QIJEY', mpn:'CR2032-BS-6-1', tier:'Extended'},
   {type:'Connector', value:'1x2', text:'Header 1x2 2.54mm female', lcsc:'C49661', mfr:'BOOMELE', mpn:'2.54-1*2PFemale', tier:''},
-  {type:'Tantalum', value:'10uF 16V', text:'Tantalum 10uF 16V case A 3216', lcsc:'C7171', mfr:'Kyocera AVX', mpn:'TAJA106K016RNJ', tier:'Basic'},
+  {type:'Tantalum', value:'10uF 16V', text:'Tantalum 10uF 16V case A 3216', lcsc:'C7171', mfr:'Kyocera AVX', mpn:'TAJA106K016RNJ', tier:''},
   {type:'LED 0805', value:'Blue', text:'LED blue 0805', lcsc:'C108412', mfr:'ARKLED', mpn:'D-B080508B1-KS2', tier:''},
-  {type:'Battery THT', value:'CR2032', text:'Battery holder CR2032 through hole', lcsc:'C70376', mfr:'Q&J', mpn:'BS-2-1', tier:''},
+  {type:'Battery THT', value:'CR2032', text:'Battery holder CR2032 through hole', lcsc:'C70376', mfr:'QIJEY', mpn:'BS-2-1', tier:'Extended'},
   {type:'Trimpot', value:'10k', text:'Trimpot 10k 3386P', lcsc:'C116281', mfr:'BOURNS', mpn:'3386P-1-103LF', tier:''},
-  {type:'Switch', value:'Tactile', text:'Tactile switch SMD 6.2x3.6', lcsc:'C118141', mfr:'', mpn:'K2-1107ST-A4SW-06', tier:''},
-  {type:'Header 2x2', value:'2x2', text:'Pin header 2x2 2.54mm male', lcsc:'C66690', mfr:'', mpn:'', tier:''},
+  {type:'Switch', value:'Tactile', text:'Tactile switch SMD 6.2x3.6', lcsc:'C118141', mfr:'Korean Hroparts', mpn:'K2-1107ST-A4DW-06', tier:''},
+  {type:'Header 2x2', value:'2x2', text:'Pin header 2x2 2.54mm male', lcsc:'C66690', mfr:'BOOMELE', mpn:'2.54-2*2P', tier:'Extended'},
   {type:'IDC 2x3', value:'2x3', text:'IDC box header 2x3 2.54mm', lcsc:'C11214', mfr:'BOOMELE', mpn:'2X3 2.54mm IDC Box', tier:''}
 ];
 
@@ -695,7 +695,7 @@ function myPartPicker(myC) {
   return '<h4>Real part (EasyEDA footprint + LCSC)</h4>Type <select onchange="myPickType(this.value)">' + myTypeOptions(myC.kind, '(custom)') + '</select>' +
     'Part <select onchange="myPickPart(this.value)">' + myPartOptions(myC.kind, myC.part) + '</select>' +
     myField('Value (shown on schematic)', 'value', myC.value || '') + myField('Footprint name (only if you know it exists in EasyEDA)', 'package', myC.package || '') +
-    myField('LCSC part #', 'lcsc', myC.lcsc || '') + myFpStatusHtml(myC) +
+    myField('LCSC part #', 'lcsc', myC.lcsc || '') + myField('KiCad footprint (Library:Name, used by the KiCad export)', 'kicad', myC.kicad || '') + myFpStatusHtml(myC) +
     (myC.check ? '<div style="color:#fc6">' + myEsc(myC.check) + '</div>' : '') + '<h4>Part</h4>';
 }
 
@@ -750,20 +750,23 @@ var myPrebuilds = [
       [0, 3, 'Power', 'VCC', '2', '1'], [3, 0, 'Digital', 'RST', '2', '5'], [4, 0, 'Digital', 'RST', '1', '5'], [4, 0, 'Ground', 'GND', '2', '6'],
       [0, 5, 'Power', 'VCC', '2', '1'], [5, 6, 'Digital', 'LED_A', '2', 'A'], [6, 0, 'Ground', 'GND', 'K', '6'], [0, 7, 'Power', 'VCC', '2', '1'], [7, 0, 'Ground', 'GND', '2', '6']],
     notes:[['Pin 1 of the IDC box must match the key notch on the cable', 'High']]},
-  {name:'LoRa motion node', w:80, h:60,
-    parts:[['XIAO ESP32S3', 18, 25, 25, 30, 'Main controller, 3.3V', '3.3V', 'SPI / I2C', myXiaoPins], ['LoRa radio', 16, 18, 55, 18, 'SPI to A, needs antenna connector', '3.3V', 'SPI', myLoraPins],
-      ['IMU sensor', 10, 10, 25, 10, 'I2C to A, keep close to A', '3.3V', 'I2C', ['VCC', 'GND', 'SDA', 'SCL', 'INT']], ['Power management', 15, 12, 55, 45, '3.3V regulator, 500mA', '3.3V', '', ['VIN', 'GND', 'VOUT', 'EN']],
-      ['Supercap connector', 10, 6, 70, 52, 'Energy storage input', '5.4V', '', ['+', '-']]],
-    links:[[3, 0, 'Power', '3V3', 'VOUT', '3V3'], [3, 1, 'Power', '3V3', 'VOUT', 'VCC'], [3, 2, 'Power', '3V3', 'VOUT', 'VCC'],
-      [0, 1, 'SPI', 'LORA_SCK', 'D8/SCK', 'SCK'], [0, 1, 'SPI', 'LORA_MISO', 'D9/MISO', 'MISO'], [0, 1, 'SPI', 'LORA_MOSI', 'D10/MOSI', 'MOSI'], [0, 1, 'Digital', 'LORA_NSS', 'D1', 'NSS'],
-      [0, 2, 'I2C', 'IMU_SDA', 'D4', 'SDA'], [0, 2, 'I2C', 'IMU_SCL', 'D5', 'SCL'], [4, 3, 'Power', 'VSTORE', '+', 'VIN']],
-    notes:[['C must be physically close to A', 'High'], ['B needs an external antenna connector', 'Medium'], ['Ground connections not drawn yet', 'Low']]},
-  {name:'Harvester + supercap + LoRa', w:85, h:50,
-    parts:[['Harvester coil', 14, 10, 12, 25, 'Connector for external coil', '', '', ['COIL+', 'COIL-']], ['Rectifier + boost', 14, 12, 30, 25, 'Low leakage', '', '', ['AC1', 'AC2', 'VOUT', 'GND']],
-      ['Supercap', 16, 10, 48, 25, 'Energy storage', '2.7V', '', ['+', '-']], ['XIAO ESP32S3', 18, 25, 66, 14, 'TinyML node', '3.3V', 'SPI', myXiaoPins], ['LoRa module', 16, 14, 66, 38, 'Needs antenna connector', '3.3V', 'SPI', myLoraPins]],
-    links:[[0, 1, 'Power', 'COIL_A', 'COIL+', 'AC1'], [0, 1, 'Power', 'COIL_B', 'COIL-', 'AC2'], [1, 2, 'Power', 'VSTORE', 'VOUT', '+'], [2, 3, 'Power', '3V3', '+', '3V3'],
-      [3, 4, 'SPI', 'LORA_SCK', 'D8/SCK', 'SCK'], [2, 4, 'Power', '3V3_LORA', '+', 'VCC']],
-    notes:[['Keep harvester wiring away from the radio', 'Medium']]}
+  {name:'Arduino Nano 33 BLE Sense: button blinks an LED', w:70, h:60,
+    parts:[['Arduino Nano 33 BLE Sense', 18, 45, 20, 30, 'Pin order: check against the Arduino datasheet', '3.3V', '', ['D13', '3V3', 'AREF', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', '5V', 'RST', 'GND', 'VIN', 'TX1', 'RX0', 'RST2', 'GND2', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12']],
+      myQ(50, 14, 'C118141', 'Press to blink'), myQ(50, 36, 'C17901', 'LED resistor'), myQ(62, 36, 'C108412', 'Blink LED')],
+    links:[[0, 1, 'Digital', 'BTN', 'D2', '1'], [1, 0, 'Ground', 'GND', '2', 'GND'], [0, 2, 'Digital', 'LED_OUT', 'D3', '1'], [2, 3, 'Digital', 'LED_A', '2', 'A'], [3, 0, 'Ground', 'GND', 'K', 'GND2']],
+    notes:[['Sketch: pinMode(2, INPUT_PULLUP); blink pin 3 while the button reads LOW', 'Low']]},
+  {name:'XIAO ESP32S3 Sense camera to grayscale OLED', w:55, h:40,
+    parts:[['XIAO ESP32S3 Sense', 18, 25, 15, 20, 'Camera is on the Sense expansion board, no header pins used', '3.3V', 'I2C', myXiaoPins],
+      ['SSD1306 OLED 128x64', 14, 10, 40, 14, 'I2C display, address 0x3C', '3.3V', 'I2C', ['GND', 'VCC', 'SCL', 'SDA']], myQ(40, 30, 'C24497', 'Decoupling')],
+    links:[[0, 1, 'Power', '3V3', '3V3', 'VCC'], [0, 1, 'Ground', 'GND', 'GND', 'GND'], [0, 1, 'I2C', 'OLED_SCL', 'D5', 'SCL'], [0, 1, 'I2C', 'OLED_SDA', 'D4', 'SDA'], [0, 2, 'Power', '3V3', '3V3', '1'], [2, 0, 'Ground', 'GND', '2', 'GND']],
+    notes:[['Firmware: grab a camera frame, convert to grayscale, scale to 128x64, draw on the OLED', 'Low']]},
+  {name:'STM32 joystick controls a servo', w:70, h:50,
+    parts:[['STM32 Blue Pill (used pins)', 18, 20, 16, 25, 'Only the pins used here', '3.3V', '', ['3V3', '5V', 'GND', 'PA0', 'PA1', 'PA2', 'PA8']],
+      ['Analog joystick module', 12, 14, 46, 12, 'Power from 3V3 so the ADC inputs stay in range', '3.3V', '', ['GND', 'VCC', 'VRX', 'VRY', 'SW']],
+      ['Servo (SG90 type)', 10, 8, 60, 36, 'Needs the 5V pin', '5V', '', ['GND', 'V+', 'SIG']], myQ(44, 38, 'C7171', 'Servo supply bulk cap')],
+    links:[[0, 1, 'Power', '3V3', '3V3', 'VCC'], [0, 1, 'Ground', 'GND', 'GND', 'GND'], [0, 1, 'Analog', 'JOY_X', 'PA0', 'VRX'], [0, 1, 'Analog', 'JOY_Y', 'PA1', 'VRY'], [0, 1, 'Digital', 'JOY_SW', 'PA2', 'SW'],
+      [0, 2, 'Digital', 'SERVO_PWM', 'PA8', 'SIG'], [0, 2, 'Power', '5V', '5V', 'V+'], [0, 2, 'Ground', 'GND', 'GND', 'GND'], [0, 3, 'Power', '5V', '5V', '+'], [3, 0, 'Ground', 'GND', '-', 'GND']],
+    notes:[['PA8 is a timer PWM pin. Joystick X sets the servo angle', 'Low']]}
 ];
 
 function myLoadPrebuild(myIndex) {
@@ -1952,6 +1955,17 @@ function myKiProp(myName, myValue, myX, myY, myHide) {
   return '(property ' + myKiStr(myName) + ' ' + myKiStr(myValue) + ' (at ' + myKiNum(myX) + ' ' + myKiNum(myY) + ' 0) (effects (font (size 1.27 1.27))' + (myHide ? ' hide' : '') + '))';
 }
 
+function myMm(myPx) { return Math.round(myPx * 12.7) / 100; }
+
+function myKiSeg(myA, myB) {
+  return '  (wire (pts (xy ' + myMm(myA.x) + ' ' + myMm(myA.y) + ') (xy ' + myMm(myB.x) + ' ' + myMm(myB.y) + ')) (stroke (width 0) (type default)) (uuid ' + myKiStr(myKiUuid()) + '))';
+}
+
+function myKiLabel(myName, myPt, myAngle) {
+  return '  (label ' + myKiStr(myName) + ' (at ' + myMm(myPt.x) + ' ' + myMm(myPt.y) + ' ' + myAngle + ') (effects (font (size 1.27 1.27)) (justify ' + (myAngle === 180 ? 'right' : 'left') + ' bottom)) (uuid ' + myKiStr(myKiUuid()) + '))';
+}
+
+// same layout and wire router as the EasyEDA export (units are EasyEDA pixels, 10 px = 1.27 mm), converted to mm
 function myBuildKiCad() {
   mySyncBoard();
   var myWarn = [], myNets = myPinNets(myWarn), myRoot = myKiUuid();
@@ -1959,26 +1973,31 @@ function myBuildKiCad() {
   var myParts = myBoard.components.filter(function(myC) { return myC.pins.length > 0; }).map(function(myC) {
     return {c:myC, size:mySymbolSize(myC, myNets), bx:0, by:0};
   });
+  myParts.forEach(function(myP) { myP.size.w = Math.max(40, Math.ceil(myP.size.w / 20) * 20); });
   var myNormal = myParts.filter(function(myP) { return !myP.c.isBoard; });
   var myBrd = myParts.filter(function(myP) { return myP.c.isBoard; })[0];
   myPlaceSymbols(myNormal);
   if (myBrd) myPlaceBoardSymbol(myBrd, myNormal);
-  var myMinX = 0, myMinY = 0;
+  var myMinX = 0, myMinY = 0, myMaxX = 400, myMaxY = 300;
   if (myParts.length) {
     myMinX = Math.min.apply(null, myParts.map(function(myP) { return myP.bx - myP.size.extL; }));
     myMinY = Math.min.apply(null, myParts.map(function(myP) { return myP.by - myP.size.extT; }));
   }
-  var myLibs = {}, myLibText = [], myBody = [], myUsed = {}, myMaxX = 100, myMaxY = 60, myNoFoot = [];
+  var myDx = Math.round((100 - myMinX) / 10) * 10, myDy = Math.round((100 - myMinY) / 10) * 10;
+  myParts.forEach(function(myP) { myP.bx += myDx; myP.by += myDy; });
+  if (myParts.length) {
+    myMaxX = Math.max.apply(null, myParts.map(function(myP) { return myP.bx + myP.size.w + myP.size.extR; }));
+    myMaxY = Math.max.apply(null, myParts.map(function(myP) { return myP.by + myP.size.h + myP.size.extB; }));
+  }
+  var myRoute = myRouteAll(myParts, myNetPinList(myParts), {minY:100, maxY:myMaxY});
+  var myLibs = {}, myLibText = [], myBody = [], myUsed = {}, myPlace = [], myNoFoot = [], myTips = {}; var myUnits = 0;
   myParts.forEach(function(myP) {
-    var myC = myP.c, myLeft = myP.size.left, myRows = Math.max(myLeft, myC.pins.length - myLeft, 1);
-    var myW = Math.max(5.08, Math.round(myP.size.w * 0.127 / 2.54) * 2.54), myH = myRows * 2.54;
-    var myX = Math.round(((myP.bx - myMinX) * 0.127 + 50 + myW / 2) / 1.27) * 1.27;
-    var myY = Math.round(((myP.by - myMinY) * 0.127 + 50 + myH / 2) / 1.27) * 1.27;
-    myMaxX = Math.max(myMaxX, myX + myW / 2 + 60);
-    myMaxY = Math.max(myMaxY, myY + myH / 2 + 30);
+    var myC = myP.c, myN = myC.pins.length, myLeft = myP.size.left, myRows = Math.max(myLeft, myN - myLeft, 1);
+    var myW = myP.size.w * 0.127, myH = myRows * 2.54;
+    var myX = myMm(myP.bx + myP.size.w / 2), myY = myMm(myP.by + myRows * 10);
     var myRef = myC.label;
-    if (!/\d$/.test(myRef)) myRef += '1';
-    while (myUsed[myRef]) myRef = myRef.replace(/(\d+)$/, function(myN) { return +myN + 1; });
+    if (!/\d$/.test(myRef)) myRef = myC.isBoard ? 'BRD1' : 'U' + (++myUnits);
+    while (myUsed[myRef]) myRef = myRef.replace(/(\d+)$/, function(myNum) { return +myNum + 1; });
     myUsed[myRef] = true;
     var myShowNames = !myP.size.small || /^(LED|Battery|Tantalum)/.test(myC.kind);
     var mySig = [myC.kind || myC.name, myW, myShowNames, myC.pins.map(function(myPin) { return myPin.name; }).join(',')].join('|');
@@ -1997,8 +2016,11 @@ function myBuildKiCad() {
         '      (symbol ' + myKiStr(myShort + '_0_1') + '\n        (rectangle (start ' + myKiNum(-myW / 2) + ' ' + myKiNum(myH / 2) + ') (end ' + myKiNum(myW / 2) + ' ' + myKiNum(-myH / 2) + ') (stroke (width 0.254) (type default)) (fill (type background))))\n' +
         '      (symbol ' + myKiStr(myShort + '_1_1') + '\n' + myPins.join('\n') + '))');
     }
-    var myFoot = myC.isBoard ? '' : (myKiFoot[myC.kind] || '');
-    if (!myFoot && !myC.isBoard) myNoFoot.push(myRef);
+    var myFoot = myC.isBoard ? '' : (myC.kicad || myKiFoot[myC.kind] || '');
+    if (!myFoot && !myC.isBoard) {
+      if (myN <= 40) { myFoot = 'Connector_PinHeader_2.54mm:PinHeader_1x' + (myN < 10 ? '0' : '') + myN + '_P2.54mm_Vertical'; myPlace.push(myRef); }
+      else myNoFoot.push(myRef);
+    }
     var myOn = myC.isBoard ? 'no' : 'yes';
     var myProps = [myKiProp('Reference', myRef, myX, myY - myH / 2 - 1.27), myKiProp('Value', myC.value || myC.name, myX, myY + myH / 2 + 1.27), myKiProp('Footprint', myFoot, myX, myY, true), myKiProp('Datasheet', '', myX, myY, true)];
     if (myC.lcsc) myProps.push(myKiProp('LCSC', myC.lcsc, myX, myY, true));
@@ -2006,37 +2028,80 @@ function myBuildKiCad() {
     myBody.push('  (symbol (lib_id ' + myKiStr('Bridge:' + myLibs[mySig]) + ') (at ' + myKiNum(myX) + ' ' + myKiNum(myY) + ' 0) (unit 1)\n    (exclude_from_sim no) (in_bom ' + myOn + ') (on_board ' + myOn + ') (dnp no) (uuid ' + myKiStr(myKiUuid()) + ')\n    ' + myProps.join('\n    ') + '\n' +
       myC.pins.map(function(myPin, myI) { return '    (pin ' + myKiStr(myKiPinNum(myC, myI)) + ' (uuid ' + myKiStr(myKiUuid()) + '))'; }).join('\n') +
       '\n    (instances (project ' + myKiStr(myFile) + ' (path ' + myKiStr('/' + myRoot) + ' (reference ' + myKiStr(myRef) + ') (unit 1)))))');
-    myC.pins.forEach(function(myPin, myI) {
-      var myList = myNets[myC.id + ':' + myI];
-      if (!myList || !myList.length) return;
-      var myOnLeft = myI < myLeft, myRow = myOnLeft ? myI : myI - myLeft, myDir = myOnLeft ? -1 : 1;
-      var myTx = myX + myDir * (myW / 2 + 2.54), myTy = myY - myH / 2 + 1.27 + myRow * 2.54, myEx = myTx + myDir * 2.54;
-      myBody.push('  (wire (pts (xy ' + myKiNum(myTx) + ' ' + myKiNum(myTy) + ') (xy ' + myKiNum(myEx) + ' ' + myKiNum(myTy) + ')) (stroke (width 0) (type default)) (uuid ' + myKiStr(myKiUuid()) + '))');
-      myBody.push('  (label ' + myKiStr(myList[0]) + ' (at ' + myKiNum(myEx) + ' ' + myKiNum(myTy) + ' ' + (myOnLeft ? 180 : 0) + ') (effects (font (size 1.27 1.27)) (justify ' + (myOnLeft ? 'right' : 'left') + ' bottom)) (uuid ' + myKiStr(myKiUuid()) + '))');
+  });
+
+  // wires from the router, one net label per net, stubs with labels where no clean wire fits
+  var mySegs = [], myTouched = {}, myLabelled = {};
+  function myAddSeg(myNet, myA, myB) { mySegs.push({net:myNet, a:myA, b:myB}); myBody.push(myKiSeg(myA, myB)); }
+  myRoute.wires.forEach(function(myW) {
+    for (var myI = 0; myI < myW.pts.length - 1; myI++) myAddSeg(myW.net, myW.pts[myI], myW.pts[myI + 1]);
+    myTouched[myW.pts[0].x + ',' + myW.pts[0].y] = true;
+    myTouched[myW.pts[myW.pts.length - 1].x + ',' + myW.pts[myW.pts.length - 1].y] = true;
+    if (!myLabelled[myW.net]) {
+      myLabelled[myW.net] = true;
+      var myV = myW.pts[1], myBestRun = -1;
+      for (var myK = 1; myK < myW.pts.length - 1; myK++) {
+        var myRun = Math.abs(myW.pts[myK + 1].x - myW.pts[myK].x) + Math.abs(myW.pts[myK + 1].y - myW.pts[myK].y);
+        if (myRun > myBestRun) { myBestRun = myRun; myV = myW.pts[myK]; }
+      }
+      myBody.push(myKiLabel(myW.net, myV, 0));
+    }
+  });
+  function myStub(myDot, myNet) {
+    var myEnd = {x:myDot.x + myDot.dir * myStubLen, y:myDot.y};
+    myAddSeg(myNet, {x:myDot.x, y:myDot.y}, myEnd);
+    myBody.push(myKiLabel(myNet, myEnd, myDot.dir < 0 ? 180 : 0));
+    myTouched[myDot.x + ',' + myDot.y] = true;
+  }
+  myRoute.labelPins.forEach(function(myDot) { myStub(myDot, myDot.net); });
+  myParts.forEach(function(myP) {
+    myP.c.pins.forEach(function(myPin, myI) {
+      var myList = myNets[myP.c.id + ':' + myI], myD = myPinDot(myP, myI);
+      myTips[myD.x + ',' + myD.y] = true;
+      if (myList && myList.length && !myTouched[myD.x + ',' + myD.y]) myStub({x:myD.x, y:myD.y, dir:myD.onLeft ? -1 : 1}, myList[0]);
     });
   });
+
+  // junction dots where three or more things meet, or a wire ends on the middle of another wire of the same net
+  var myJunc = {};
+  mySegs.forEach(function(myS) {
+    [myS.a, myS.b].forEach(function(myPt) {
+      var myKey = myPt.x + ',' + myPt.y, myCount = myTips[myKey] ? 1 : 0, myOnWire = false;
+      mySegs.forEach(function(myO) {
+        if (myO.net !== myS.net) return;
+        if ((myO.a.x === myPt.x && myO.a.y === myPt.y) || (myO.b.x === myPt.x && myO.b.y === myPt.y)) myCount++;
+        else if ((myO.a.x === myO.b.x && myO.a.x === myPt.x && myPt.y > Math.min(myO.a.y, myO.b.y) && myPt.y < Math.max(myO.a.y, myO.b.y)) ||
+                 (myO.a.y === myO.b.y && myO.a.y === myPt.y && myPt.x > Math.min(myO.a.x, myO.b.x) && myPt.x < Math.max(myO.a.x, myO.b.x))) myOnWire = true;
+      });
+      if (myCount >= 3 || myOnWire) myJunc[myKey] = myPt;
+    });
+  });
+  Object.keys(myJunc).forEach(function(myKey) {
+    myBody.push('  (junction (at ' + myMm(myJunc[myKey].x) + ' ' + myMm(myJunc[myKey].y) + ') (diameter 0) (color 0 0 0 0) (uuid ' + myKiStr(myKiUuid()) + '))');
+  });
+
   var myLines = [];
   myBoard.notes.forEach(function(myN) { myLines.push('REQ [' + myN.pri + '] ' + myN.text); });
   myBoard.components.filter(myIsSilk).forEach(function(myC) { myLines.push('SILKSCREEN "' + myC.label + '" at x=' + myC.x + ' y=' + myC.y + ' mm'); });
   myLines.forEach(function(myLine, myI) {
-    myBody.push('  (text ' + myKiStr(myLine) + ' (exclude_from_sim no) (at 50 ' + myKiNum(myMaxY - 20 + myI * 5) + ' 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid ' + myKiStr(myKiUuid()) + '))');
+    myBody.push('  (text ' + myKiStr(myLine) + ' (exclude_from_sim no) (at ' + myMm(myMinX + myDx) + ' ' + myMm(myMaxY + 40 + myI * 16) + ' 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid ' + myKiStr(myKiUuid()) + '))');
   });
-  var myPaperW = Math.max(297, Math.ceil(myMaxX / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + myLines.length * 5 + 30) / 10) * 10);
+  var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v012"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v014"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
-  return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot};
+  return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
 
 function myExportKiCad() {
   var myOut = myBuildKiCad();
   myDownload(myOut.file + '.kicad_sch', myOut.text, 'text/plain');
   setTimeout(function() { myDownload(myOut.file + '.kicad_pro', JSON.stringify({meta:{filename:myOut.file + '.kicad_pro', version:1}}, null, 2), 'application/json'); }, 500);
-  myMsg('Exported a KiCad 8 schematic: ' + myOut.parts + ' parts.\n' +
+  myMsg('Exported a KiCad 8 schematic: ' + myOut.parts + ' parts, ' + myOut.wired + ' of ' + myOut.links + ' links drawn as wires (the rest use net labels, which connect the same way).\n' +
     'Two files downloaded: ' + myOut.file + '.kicad_sch and ' + myOut.file + '.kicad_pro. Keep them in the same folder and open the .kicad_pro in KiCad.\n' +
-    'Every connected pin has a short wire and a net label (same label = same net).\n' +
-    'In KiCad: Tools > Assign Footprints, then Tools > Update PCB from Schematic. LCSC numbers are in each part\'s LCSC field.\n' +
-    'Footprints are standard KiCad library names. Still empty, assign them in KiCad: ' + (myOut.noFoot.length ? myOut.noFoot.join(', ') : 'none') + '\n' +
+    'In KiCad: Tools > Assign Footprints (check them all), then Tools > Update PCB from Schematic. LCSC numbers are in each part\'s LCSC field.\n' +
+    (myOut.placeholder.length ? 'PLACEHOLDER footprint (a plain pin header with the same pin count, so the PCB update does not fail): ' + myOut.placeholder.join(', ') + '. Replace with the real footprint in KiCad, or type the KiCad footprint name in the part window and export again.\n' : '') +
+    (myOut.noFoot.length ? 'No footprint at all (more than 40 pins): ' + myOut.noFoot.join(', ') + '\n' : '') +
     'The 0805 LED is numbered cathode = 1, anode = 2 to match KiCad LED footprints.\n' +
     'Altium Designer: File > Import Wizard > KiCad Design Files. Altium 365 Viewer reads KiCad files too.' +
     (myOut.warnings.length ? '\n\nWarnings:\n' + myOut.warnings.join('\n') : ''));
@@ -2577,7 +2642,7 @@ var myActions = {
     var myC = myFindComp(myA.ref), mySet = myA.set || {};
     Object.keys(mySet).forEach(function(myKey) {
       if (['w', 'h', 'x', 'y', 'rot'].indexOf(myKey) >= 0) myC[myKey] = myNum(mySet[myKey], myC[myKey]);
-      else if (['name', 'notes', 'voltage', 'protocol', 'package', 'lcsc', 'value'].indexOf(myKey) >= 0) myC[myKey] = String(mySet[myKey]);
+      else if (['name', 'notes', 'voltage', 'protocol', 'package', 'lcsc', 'value', 'kicad'].indexOf(myKey) >= 0) myC[myKey] = String(mySet[myKey]);
       else if (myKey === 'part') myUsePart(myC, mySet[myKey]);
       else if (myKey === 'color') myC.color = myCheckColor(mySet[myKey]);
       else if (myKey === 'label') {
