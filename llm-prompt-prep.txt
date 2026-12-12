@@ -57,8 +57,10 @@ COMMANDS YOU CAN SEND (every command has "do")
      part is an LCSC number from the catalog below, for example "C17902". With part you only need label, x and y
      (and rot, notes): name, size, pins and footprint come from the catalog and any pins you give are ignored.
      An unknown part number is an ERROR and nothing is added. label like R1, C1, LED1, BT1, J1 is a good choice.
-{"do":"updateComponent","ref","set":{"label","name","w","h","x","y","rot","notes","voltage","protocol","color","part","value","package","lcsc"}}
+{"do":"updateComponent","ref","set":{"label","name","w","h","x","y","rot","notes","voltage","protocol","color","part","value","package","lcsc","kicad"}}
      set part swaps a catalog part (for example 1k to 330 ohm) and keeps the connections that still fit.
+     kicad is a KiCad footprint written Library:Name, used only by the KiCad export. Give it for modules and other
+     parts that are not in the catalog only if you are sure the name exists in KiCad's standard libraries.
      lcsc is an LCSC number for parts that are not in the catalog. package is an EasyEDA footprint name: only use it
      if you are certain that exact name exists in EasyEDA's library, otherwise leave it out (a wrong name makes
      EasyEDA report "can't find footprint").
@@ -131,6 +133,10 @@ Parts with verified EasyEDA footprints (no Get footprints needed):
   Switch (pins 1,2):          "part":"C118141"  tactile SMD 6.2x3.6
   Header 2x2 (pins 1,2,3,4):  "part":"C66690"  2.54mm male
   IDC 2x3 (pins 1..6):        "part":"C11214"  2.54mm box header
+Stock was checked on LCSC in Dec 2026 for C7171, C116281, C118141, C108412, C70376, C11214 (in stock). C66690 and the
+resistors and capacitors were not checked.
+Parts the user is likely to ask about (not in the catalog, give name and pins): Arduino Nano 33 BLE Sense (30 pins),
+STM32 Blue Pill, SSD1306 OLED (GND, VCC, SCL, SDA), analog joystick (GND, VCC, VRX, VRY, SW), servo (GND, V+, SIG).
 Prefer these verified parts over the unverified ones (1206 LEDs, C70377, C49661) when either fits.
 
 EXAMPLE 1 - from a blank board (the user asked: "coin cell, 1k resistor and red LED on a small board, add a title")
