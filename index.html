@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v015</title>
+<title>Software to PCB Bridge v016</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v015</b>
+  <b>Software to PCB Bridge v016</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -73,6 +73,13 @@ pre{white-space:pre-wrap;margin:0}
 </div>
 
 <div id="myView" oncontextmenu="myContext(event)" onpointerleave="myHideTip()" onpointermove="myMove(event)" onpointerup="myUp(event)">
+  <div id="myVbar" onpointerup="event.stopPropagation()" onpointermove="event.stopPropagation()" style="position:absolute;left:8px;bottom:8px;max-width:420px;max-height:45%;overflow:auto;background:rgba(45,45,48,0.95);color:#eee;border:1px solid #888;padding:6px;z-index:4">
+    <button onclick="mySetMode('3d')">3D</button>
+    <button onclick="mySetMode('traces')">V-One traces</button>
+    <button onclick="mySetMode('paste')">V-One paste</button>
+    Trace mm <input id="myTraceW" type="number" value="0.4" step="0.05" min="0.1" style="width:60px" onchange="myBuild3d()">
+    <div id="myVreport"></div>
+  </div>
   <div id="myTip" style="display:none;position:absolute;pointer-events:none;background:rgba(0,0,0,0.85);color:#fff;padding:3px 7px;border-radius:3px;z-index:6;max-width:320px"></div>
   <div id="myWin" style="display:none;position:absolute;top:8px;right:8px;width:260px;max-height:90%;overflow:auto;background:#2d2d30;border:1px solid #888;padding:8px;z-index:5">
     <div style="display:flex;justify-content:space-between;cursor:move" title="Drag to move" onpointerdown="myWinDragStart(event)"><b id="myWinTitle"></b><button onclick="myCloseWin()">x</button></div>
@@ -142,7 +149,9 @@ var myConnectionsGroup = new THREE.Group();
 var myImportedGroup = new THREE.Group();
 var myPinLabelsGroup = new THREE.Group();
 var myTempGroup = new THREE.Group();
-var myAllGroups = [myBoardGroup, myComponentsGroup, myLabelsGroup, myConnectionsGroup, myImportedGroup, myPinLabelsGroup, myTempGroup];
+var myVoneGroup = new THREE.Group();
+var myMode = '3d';
+var myAllGroups = [myVoneGroup, myBoardGroup, myComponentsGroup, myLabelsGroup, myConnectionsGroup, myImportedGroup, myPinLabelsGroup, myTempGroup];
 myAllGroups.forEach(function(myG) { myScene.add(myG); });
 
 var myRaycaster = new THREE.Raycaster();
@@ -345,6 +354,150 @@ function myBuild3d() {
   myConnectionsGroup.visible = myShow.conns;
   myImportedGroup.visible = myShow.imp;
   myPinLabelsGroup.visible = myShow.pins;
+  myDrawVone();
+}
+
+// ---------- Voltera V-One views (SMD only, single sided) ----------
+// approximate pad sizes in mm: [length, width, distance of pad centre from part centre]
+var myPadSizes = {'Resistor':[1.1, 1.8, 1.5], 'Capacitor':[1.1, 1.8, 1.5], 'LED':[1.1, 1.8, 1.5], 'LED 0805':[1, 1.3, 1], 'LED basic 0805':[1, 1.3, 1],
+  'Resistor 0603':[0.8, 0.9, 0.8], 'Tantalum':[1.4, 1.4, 1.35], 'NPN SOT-23':[1, 0.7, 1.1], 'Switch':[1.6, 1.4, 3.5]};
+
+function myVpad(myC, myIdx) {
+  var mySize = myPadSizes[myC.kind], myL = myPinLocal(myC, myIdx);
+  var myX = myL.x, myY = myL.y, myW = 2, myH = 1.2;
+  if (mySize) {
+    myW = mySize[0]; myH = mySize[1];
+    if (!myC.pins[myIdx].moved) {
+      myX = Math.sign(myX) * mySize[2];
+      if (myC.kind === 'NPN SOT-23') myY = Math.sign(myY) * 0.95;
+    }
+  }
+  var myA = myC.rot * Math.PI / 180;
+  return {x:myC.x + myX * Math.cos(myA) - myY * Math.sin(myA), y:myC.y + myX * Math.sin(myA) + myY * Math.cos(myA),
+    w:myW, h:myH, a:myA, key:myC.id + ':' + myIdx, name:myC.label + '.' + myC.pins[myIdx].name, tht:myC.pins[myIdx].tht, known:!!mySize};
+}
+
+function myRect(myX, myY, myW, myH, myA, myColor, myLift) {
+  var myMesh = new THREE.Mesh(new THREE.BoxGeometry(myW, 0.1, myH), new THREE.MeshBasicMaterial({color:myColor}));
+  myMesh.position.set(myX - myBoard.width / 2, myLift, myY - myBoard.height / 2);
+  myMesh.rotation.y = -myA;
+  myVoneGroup.add(myMesh);
+}
+
+function myDot(myP, myR, myColor, myLift) {
+  var myMesh = new THREE.Mesh(new THREE.CylinderGeometry(myR, myR, 0.1, 16), new THREE.MeshBasicMaterial({color:myColor}));
+  myMesh.position.set(myP.x - myBoard.width / 2, myLift, myP.y - myBoard.height / 2);
+  myVoneGroup.add(myMesh);
+}
+
+function myPointSeg(myP, myA, myB) {
+  var myDx = myB.x - myA.x, myDy = myB.y - myA.y;
+  var myT = ((myP.x - myA.x) * myDx + (myP.y - myA.y) * myDy) / (myDx * myDx + myDy * myDy || 1);
+  myT = Math.max(0, Math.min(1, myT));
+  return Math.hypot(myP.x - myA.x - myT * myDx, myP.y - myA.y - myT * myDy);
+}
+
+function mySide(myA, myB, myP) { return (myB.x - myA.x) * (myP.y - myA.y) - (myB.y - myA.y) * (myP.x - myA.x); }
+
+// distance between two trace segments, 0 when they cross
+function mySegGap(myA, myB, myC, myD) {
+  if (mySide(myA, myB, myC) * mySide(myA, myB, myD) < 0 && mySide(myC, myD, myA) * mySide(myC, myD, myB) < 0) return 0;
+  return Math.min(myPointSeg(myA, myC, myD), myPointSeg(myB, myC, myD), myPointSeg(myC, myA, myB), myPointSeg(myD, myA, myB));
+}
+
+// gap from a point to the edge of a rotated pad
+function myPadGap(myP, myPad) {
+  var myDx = myP.x - myPad.x, myDy = myP.y - myPad.y;
+  var myX = myDx * Math.cos(myPad.a) + myDy * Math.sin(myPad.a);
+  var myY = -myDx * Math.sin(myPad.a) + myDy * Math.cos(myPad.a);
+  return Math.hypot(Math.max(Math.abs(myX) - myPad.w / 2, 0), Math.max(Math.abs(myY) - myPad.h / 2, 0));
+}
+
+function mySetMode(myNew) {
+  myMode = myNew;
+  myBuild3d();
+  if (myMode === '3d') return myFit();
+  myCamera.position.set(0, Math.max(myBoard.width, myBoard.height) * 1.4, 0.01);
+  myControls.target.set(0, 0, 0);
+  myControls.update();
+}
+
+function myDrawVone() {
+  var myReport = document.getElementById('myVreport');
+  if (myMode === '3d') { myReport.innerHTML = ''; return; }
+  [myComponentsGroup, myLabelsGroup, myConnectionsGroup, myImportedGroup, myPinLabelsGroup].forEach(function(myG) { myG.visible = false; });
+  var myTw = +document.getElementById('myTraceW').value || 0.4;
+  var myPads = [], mySegs = [], myBad = [], myNet = {};
+  function myRoot(myKey) { while (myNet[myKey]) myKey = myNet[myKey]; return myKey; }
+  function myFlag(myP, myText) { myBad.push(myText); myDot(myP, 0.6, 0xff3333, 0.5); }
+
+  myBoard.components.forEach(function(myC) {
+    myC.pins.forEach(function(myPin, myIdx) {
+      var myPad = myVpad(myC, myIdx);
+      if (myPad.tht) return;
+      myPads.push(myPad);
+      myRect(myPad.x, myPad.y, myPad.w, myPad.h, myPad.a, myMode === 'paste' ? 0x999999 : 0xe0e0e0, 0.2);
+    });
+  });
+
+  var myThtCount = 0, myLoose = 0;
+  myBoard.connections.forEach(function(myK) {
+    var myA = myGet(myK.from), myB = myGet(myK.to);
+    if (!myA || !myB) return;
+    if (!myA.pins[myK.fromPin] || !myB.pins[myK.toPin]) { myLoose++; return; }
+    var myP = myVpad(myA, myK.fromPin), myQ2 = myVpad(myB, myK.toPin);
+    if (myP.tht || myQ2.tht) { myThtCount++; return; }
+    if (myRoot(myP.key) !== myRoot(myQ2.key)) myNet[myRoot(myP.key)] = myRoot(myQ2.key);
+    var myPts = [myP].concat(myK.waypoints || [], [myQ2]);
+    for (var myI = 0; myI < myPts.length - 1; myI++) mySegs.push({a:myPts[myI], b:myPts[myI + 1], key:myP.key, name:myK.signal || myK.type});
+  });
+
+  if (myMode === 'traces') mySegs.forEach(function(myS) {
+    var myDx = myS.b.x - myS.a.x, myDy = myS.b.y - myS.a.y;
+    myRect((myS.a.x + myS.b.x) / 2, (myS.a.y + myS.b.y) / 2, Math.hypot(myDx, myDy), myTw, Math.atan2(myDy, myDx), 0xcccccc, 0.15);
+    myDot(myS.a, myTw / 2, 0xcccccc, 0.15);
+    myDot(myS.b, myTw / 2, 0xcccccc, 0.15);
+  });
+
+  myPads.forEach(function(myP, myI) {
+    if (myP.x < 0 || myP.y < 0 || myP.x > myBoard.width || myP.y > myBoard.height) myFlag(myP, myP.name + ' is off the board');
+    myPads.slice(myI + 1).forEach(function(myQ2) {
+      // rough check: corners and centre of one pad against the other
+      var myClose = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].some(function(myM) {
+        var myX = myM[0] * myP.w / 2, myY = myM[1] * myP.h / 2;
+        return myPadGap({x:myP.x + myX * Math.cos(myP.a) - myY * Math.sin(myP.a), y:myP.y + myX * Math.sin(myP.a) + myY * Math.cos(myP.a)}, myQ2) < 0.2;
+      });
+      if (myClose) myFlag(myP, 'Pads ' + myP.name + ' and ' + myQ2.name + ' are under 0.2 mm apart');
+    });
+  });
+
+  if (myMode === 'traces') {
+    if (myTw < 0.2) myBad.push('Trace width is under 0.2 mm');
+    mySegs.forEach(function(myS, myI) {
+      mySegs.slice(myI + 1).forEach(function(myT) {
+        if (myRoot(myS.key) !== myRoot(myT.key) && mySegGap(myS.a, myS.b, myT.a, myT.b) - myTw < 0.2)
+          myFlag({x:(myS.a.x + myS.b.x) / 2, y:(myS.a.y + myS.b.y) / 2}, 'Traces ' + myS.name + ' and ' + myT.name + ' cross or nearly touch');
+      });
+      var myLen = Math.hypot(myS.b.x - myS.a.x, myS.b.y - myS.a.y);
+      myPads.forEach(function(myPad) {
+        if (myRoot(myPad.key) === myRoot(myS.key)) return;
+        for (var myD = 0; myD <= myLen; myD += 0.1) {
+          var myF = myD / (myLen || 1);
+          if (myPadGap({x:myS.a.x + (myS.b.x - myS.a.x) * myF, y:myS.a.y + (myS.b.y - myS.a.y) * myF}, myPad) - myTw / 2 < 0.2) {
+            myFlag(myPad, 'Trace ' + myS.name + ' is too close to pad ' + myPad.name);
+            break;
+          }
+        }
+      });
+    });
+  }
+
+  if (Math.max(myBoard.width, myBoard.height) > 135 || Math.min(myBoard.width, myBoard.height) > 113.5) myBad.push('Board is bigger than 135 x 113.5 mm');
+  if (myThtCount) myBad.push(myThtCount + ' connection(s) use THT pins and are not drawn');
+  if (myLoose) myBad.push(myLoose + ' connection(s) have no pin chosen and are not drawn');
+  var myGuess = myPads.some(function(myP) { return !myP.known; });
+  myReport.innerHTML = '<div>' + (myBad.length ? myBad.length + ' problem(s):<br>' + myBad.map(myEsc).join('<br>') : 'No problems found by these checks') + '</div>' +
+    '<small>Preview only. Pad sizes are approximate' + (myGuess ? ', and some parts use a generic 2 x 1.2 mm pad' : '') + '. Move parts and bend traces in the 3D view.</small>';
 }
 
 function myToggle(myKey) {
@@ -2132,7 +2285,7 @@ function myBuildKiCad() {
   });
   var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v015"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v016"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
   return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
