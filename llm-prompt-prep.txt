@@ -135,6 +135,11 @@ Parts with verified EasyEDA footprints (no Get footprints needed):
   IDC 2x3 (pins 1..6):        "part":"C11214"  2.54mm box header
 Stock was checked on LCSC in Dec 2026 for C7171, C116281, C118141, C108412, C70376, C11214 (in stock). C66690 and the
 resistors and capacitors were not checked.
+Basic parts for student boards (press Get footprints after adding; prefer these over the unchecked 1206 LEDs):
+  LED 0805 (pins K,A):        "part":"C84256" Red, "part":"C2297" Green
+  NPN SOT-23 (pins B,E,C):    "part":"C20526" MMBT3904 (signals), "part":"C2150" SS8050 (motors, pumps)
+  Resistor 0603 (pins 1,2):   "part":"C22775" 100, "part":"C8218" 200, "part":"C4190" 2.2k
+Motors, pumps and relays need a flyback diode: add a custom 2 pin part (pins K,A). Never wire them straight to a logic pin.
 Parts the user is likely to ask about (not in the catalog, give name and pins): Arduino Nano 33 BLE Sense (30 pins),
 STM32 Blue Pill, SSD1306 OLED (GND, VCC, SCL, SDA), analog joystick (GND, VCC, VRX, VRY, SW), servo (GND, V+, SIG).
 Prefer these verified parts over the unverified ones (1206 LEDs, C70377, C49661) when either fits.
@@ -147,7 +152,7 @@ EXAMPLE 1 - from a blank board (the user asked: "coin cell, 1k resistor and red 
   {"do":"setBoard","name":"Coin cell LED","width":60,"height":40},
   {"do":"addComponent","label":"BT1","part":"C70377","x":16,"y":20,"voltage":"3V"},
   {"do":"addComponent","label":"R1","part":"C4410","x":34,"y":16},
-  {"do":"addComponent","label":"LED1","part":"C49018","x":48,"y":16},
+  {"do":"addComponent","label":"LED1","part":"C84256","x":48,"y":16},
   {"do":"addConnection","from":"BT1.+","to":"R1.1","type":"Power","signal":"VBAT"},
   {"do":"addConnection","from":"R1.2","to":"LED1.A","type":"Digital","signal":"LED_A"},
   {"do":"addConnection","from":"LED1.K","to":"BT1.-","type":"Ground","signal":"GND"},
