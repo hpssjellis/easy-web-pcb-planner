@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v018</title>
+<title>Software to PCB Bridge v019</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v018</b>
+  <b>Software to PCB Bridge v019</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -431,6 +431,39 @@ function mySetMode(myNew) {
   myControls.update();
 }
 
+var myCross = [], myBridges = [];
+
+function myBridge(myI, mySide2) {
+  var myHit = myCross[myI], myS = myHit[mySide2], myK = myS.conn;
+  var myDx = myS.b.x - myS.a.x, myDy = myS.b.y - myS.a.y, myLen = Math.hypot(myDx, myDy);
+  var myD = Math.hypot(myHit.x - myS.a.x, myHit.y - myS.a.y);
+  // slide up to 0.5 mm so the pads stay clear of the ends of this piece of trace
+  var myAt = Math.max(myD - 0.5, Math.min(myD + 0.5, Math.max(2.1, Math.min(myLen - 2.1, myD))));
+  var myR = myNewComponent('Jumper 0R', 5, 2.5, myS.a.x + myDx * myAt / myLen, myS.a.y + myDy * myAt / myLen, 'Bridges one trace over another');
+  myUsePart(myR, 'C17888');
+  myR.rot = Math.round(Math.atan2(myDy, myDx) * 180 / Math.PI);
+  var myPts = myK.waypoints || [];
+  var myK2 = {id:myBoard.nextId++, from:myR.id, fromPin:1, to:myK.to, toPin:myK.toPin, type:myK.type, signal:myK.signal, notes:'', waypoints:myPts.slice(myS.idx)};
+  myK.to = myR.id;
+  myK.toPin = 0;
+  myK.waypoints = myPts.slice(0, myS.idx);
+  myBoard.connections.push(myK2);
+  myBridges.push({board:myBoard, r:myR, k:myK, k2:myK2});
+  myRefresh();
+}
+
+function myUnbridge() {
+  var myB = myBridges.pop();
+  if (!myB || myB.board !== myBoard || myBoard.connections.indexOf(myB.k) < 0 || myBoard.connections.indexOf(myB.k2) < 0) return;
+  myB.k.to = myB.k2.to;
+  myB.k.toPin = myB.k2.toPin;
+  myB.k.waypoints = (myB.k.waypoints || []).concat(myB.k2.waypoints || []);
+  myBoard.connections.splice(myBoard.connections.indexOf(myB.k2), 1);
+  myBoard.components.splice(myBoard.components.indexOf(myB.r), 1);
+  mySelected = null;
+  myRefresh();
+}
+
 function myDrawVone() {
   var myReport = document.getElementById('myVreport');
   if (myMode === '3d') { myReport.innerHTML = ''; return; }
@@ -440,7 +473,10 @@ function myDrawVone() {
   function myRoot(myKey) { while (myNet[myKey]) myKey = myNet[myKey]; return myKey; }
   function myFlag(myP, myText) { myBad.push(myText); myDot(myP, 0.6, 0xff3333, 0.5); }
 
+  myCross = [];
   myBoard.components.forEach(function(myC) {
+    // a 0 ohm jumper joins its two pads into one net
+    if (myC.part === 'C17888') myNet[myRoot(myC.id + ':0')] = myRoot(myC.id + ':1');
     myC.pins.forEach(function(myPin, myIdx) {
       var myPad = myVpad(myC, myIdx);
       myPads.push(myPad);
@@ -462,7 +498,7 @@ function myDrawVone() {
     var myP = myVpad(myA, myK.fromPin), myQ2 = myVpad(myB, myK.toPin);
     if (myRoot(myP.key) !== myRoot(myQ2.key)) myNet[myRoot(myP.key)] = myRoot(myQ2.key);
     var myPts = [myP].concat(myK.waypoints || [], [myQ2]);
-    for (var myI = 0; myI < myPts.length - 1; myI++) mySegs.push({a:myPts[myI], b:myPts[myI + 1], key:myP.key, name:myK.signal || myK.type});
+    for (var myI = 0; myI < myPts.length - 1; myI++) mySegs.push({a:myPts[myI], b:myPts[myI + 1], key:myP.key, name:myK.signal || myK.type, conn:myK, idx:myI, ends:myP.name + ' to ' + myQ2.name});
   });
 
   if (myMode === 'traces') mySegs.forEach(function(myS) {
@@ -488,8 +524,14 @@ function myDrawVone() {
     if (myTw < 0.2) myBad.push('Trace width is under 0.2 mm');
     mySegs.forEach(function(myS, myI) {
       mySegs.slice(myI + 1).forEach(function(myT) {
-        if (myRoot(myS.key) !== myRoot(myT.key) && mySegGap(myS.a, myS.b, myT.a, myT.b) - myTw < 0.2)
-          myFlag({x:(myS.a.x + myS.b.x) / 2, y:(myS.a.y + myS.b.y) / 2}, 'Traces ' + myS.name + ' and ' + myT.name + ' cross or nearly touch');
+        if (myRoot(myS.key) === myRoot(myT.key)) return;
+        var myGap = mySegGap(myS.a, myS.b, myT.a, myT.b);
+        if (myGap - myTw >= 0.2) return;
+        if (myGap > 0) return myFlag({x:(myS.a.x + myS.b.x) / 2, y:(myS.a.y + myS.b.y) / 2}, 'Traces ' + myS.name + ' and ' + myT.name + ' nearly touch');
+        var myU = mySide(myT.a, myT.b, myS.a) / (mySide(myT.a, myT.b, myS.a) - mySide(myT.a, myT.b, myS.b));
+        var myHit = {x:myS.a.x + (myS.b.x - myS.a.x) * myU, y:myS.a.y + (myS.b.y - myS.a.y) * myU, s:myS, t:myT};
+        myCross.push(myHit);
+        myDot(myHit, 0.6, 0xffaa00, 0.5);
       });
       var myLen = Math.hypot(myS.b.x - myS.a.x, myS.b.y - myS.a.y);
       myPads.forEach(function(myPad) {
@@ -507,9 +549,14 @@ function myDrawVone() {
 
   if (Math.max(myBoard.width, myBoard.height) > 135 || Math.min(myBoard.width, myBoard.height) > 113.5) myBad.push('Board is bigger than 135 x 113.5 mm');
   if (myLoose) myBad.push(myLoose + ' connection(s) have no pin chosen and are not drawn');
+  var myFix = myCross.map(function(myH, myI) {
+    return '<div>Crossing ' + (myI + 1) + ':' + ['s', 't'].map(function(mySide2) {
+      return ' <button onclick="myBridge(' + myI + ', \'' + mySide2 + '\')">Bridge ' + myEsc(myH[mySide2].name + ' (' + myH[mySide2].ends + ')') + '</button>';
+    }).join('') + '</div>';
+  }).join('') + (myBridges.length ? '<button onclick="myUnbridge()">Undo last bridge</button>' : '');
   var myHoles = myPads.filter(function(myP) { return myP.tht; }).length;
   var myGuess = myPads.some(function(myP) { return !myP.known; });
-  myReport.innerHTML = '<div>' + (myBad.length ? myBad.length + ' problem(s):<br>' + myBad.map(myEsc).join('<br>') : 'No problems found by these checks') + '</div>' +
+  myReport.innerHTML = myFix + '<div>' + (myBad.length ? myBad.length + ' problem(s):<br>' + myBad.map(myEsc).join('<br>') : (myCross.length ? 'No other problems' : 'No problems found by these checks')) + '</div>' +
     (myHoles ? '<div>' + myHoles + ' hole(s) to drill. A THT part mounted on the back has its pins mirrored: check its pinout.</div>' : '') +
     '<small>Preview only. Pad sizes are approximate' + (myGuess ? ', and some parts use a generic 2 x 1.2 mm pad' : '') + '. Move parts and bend traces in the 3D view.</small>';
 }
@@ -2320,7 +2367,7 @@ function myBuildKiCad() {
   });
   var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v018"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v019"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
   return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
