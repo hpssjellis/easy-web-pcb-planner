@@ -2,9 +2,9 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v019</title>
+<title>Software to PCB Bridge v020</title>
 <style>
-body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:42px 1fr 26px;height:100vh;background:#1e1e1e;color:#ddd}
+body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:auto minmax(0,1fr) 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .myPanel{overflow:auto;padding:8px;background:#252526}
 #myView{position:relative;overflow:hidden}
@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;margin:0}
 <body onresize="myResize()">
 
 <div id="myBar">
-  <b>Software to PCB Bridge v019</b>
+  <b>Software to PCB Bridge v020</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
@@ -2367,7 +2367,7 @@ function myBuildKiCad() {
   });
   var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v019"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v020"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
   return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
@@ -3119,6 +3119,8 @@ document.getElementById('myView').addEventListener('pointerdown', myDown, true);
 myResize();
 myLoadPrebuild(1);
 myAnimate();
+// the top bar can wrap onto more rows, so resize the 3D view whenever its box changes
+new ResizeObserver(myResize).observe(document.getElementById('myView'));
 </script>
 </body>
 </html>
