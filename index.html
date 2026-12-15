@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v020</title>
+<title>Software to PCB Bridge v021</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:auto minmax(0,1fr) 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -20,13 +20,30 @@ pre{white-space:pre-wrap;margin:0}
 </head>
 <body onresize="myResize()">
 
+<div id="myParts" style="display:none;position:fixed;top:8%;left:50%;transform:translateX(-50%);width:min(560px,94vw);max-height:84vh;overflow:auto;box-sizing:border-box;background:#252526;border:2px solid #7fd;padding:12px;z-index:20">
+  <button style="float:right" onclick="myShowParts(false)">Close</button>
+  <b>Find a real part</b>
+  <p>Every real part has a <b>C number</b> (example: C17888).<br><b>Basic</b>: no extra loading fee at JLCPCB. <b>Extended</b>: extra fee. The fee does not matter if you solder the part yourself.</p>
+  <h4>1. Easiest: pick from the list</h4>
+  <select id="myAddType" onchange="myFillAddParts()"></select>
+  <div id="myAddList"></div>
+  <h4>2. Not there? Search the database</h4>
+  <input id="myFindText" placeholder="e.g. 470 ohm 0805">
+  <button onclick="mySearchParts('https://jlcpcb.com/parts/componentSearch?searchTxt=')">Search JLCPCB (shows Basic / Extended)</button>
+  <button onclick="mySearchParts('https://www.lcsc.com/search?q=')">Search LCSC</button>
+  <h4>3. Add the part you found</h4>
+  C number <input id="myNewCode" placeholder="C12345">
+  Name <input id="myNewName" placeholder="e.g. 470 ohm resistor">
+  Number of pins <input id="myNewPins" type="number" value="2" min="1">
+  <button onclick="myAddByNumber()">Add my part</button>
+  <div id="myNewMsg"></div>
+</div>
+
 <div id="myBar">
-  <b>Software to PCB Bridge v020</b>
+  <b>Software to PCB Bridge v021</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
-  Real part <select id="myAddType" style="width:auto" onchange="myFillAddParts()"></select>
-  <select id="myAddPart" style="width:auto"></select>
-  <button onclick="myAddCatalogPart()" title="Adds a standard 1206 part with its EasyEDA footprint and LCSC number">Add Part</button>
+  <button onclick="myShowParts(true)">Find a real part</button>
   <button onclick="document.getElementById('myFile').click()">Import JSON</button>
   <button onclick="myExportEasyEda()" title="Schematic for EasyEDA Standard: File > Open > EasyEDA Source">Export EasyEDA schematic</button>
   <button onclick="myExportKiCad()" title="KiCad 8 schematic + project file. Also opens in Altium Designer (Import Wizard), EasyEDA and Altium 365 Viewer">Export KiCad schematic</button>
@@ -904,17 +921,41 @@ function myUsePart(myC, myCode) {
   myApplyPart(myC, myNeedPart(myCode));
 }
 
-function myFillAddParts() {
-  document.getElementById('myAddPart').innerHTML = myPartOptions(document.getElementById('myAddType').value, '');
+function myShowParts(myOn) {
+  document.getElementById('myParts').style.display = myOn ? 'block' : 'none';
 }
-
-function myAddCatalogPart() {
-  var myItem = myCatalogFind(document.getElementById('myAddPart').value);
-  if (!myItem) { myMsg('Choose a part type, then a part, then press Add Part.'); return; }
+function myFillAddParts() {
+  var myType = document.getElementById('myAddType').value;
+  document.getElementById('myAddList').innerHTML = myCatalog.filter(function(myI) { return myI.type === myType; }).map(function(myI) {
+    return '<div style="border-bottom:1px solid #444;padding:4px 0"><button onclick="myAddCatalogPart(\'' + myI.lcsc + '\')">Add</button> ' + myEsc(myI.text) +
+      ' <b>' + myEsc(myI.tier || 'fee type not checked') + '</b> ' +
+      '<a style="color:#7cf" target="_blank" href="https://jlcpcb.com/partdetail/' + myI.lcsc + '">' + myI.lcsc + ' at JLCPCB</a> | ' +
+      '<a style="color:#7cf" target="_blank" href="https://www.lcsc.com/product-detail/' + myI.lcsc + '.html">LCSC</a></div>';
+  }).join('');
+}
+function myAddCatalogPart(myCode) {
+  var myItem = myCatalogFind(myCode);
   var myOffset = ((myBoard.components.length % 6) - 3) * 7;
   var myComp = myNewComponent(myItem.text, 5, 2.5, myBoard.width / 2 + myOffset, myBoard.height / 2 + myOffset / 2);
   myApplyPart(myComp, myItem);
   mySelected = myComp.id;
+  myShowParts(false);
+  myRefresh();
+}
+function mySearchParts(myUrl) {
+  window.open(myUrl + encodeURIComponent(document.getElementById('myFindText').value), '_blank');
+}
+function myAddByNumber() {
+  var myCode = document.getElementById('myNewCode').value.trim().toUpperCase();
+  if (!/^C\d+$/.test(myCode)) { document.getElementById('myNewMsg').textContent = 'Type the C number: a C followed by digits.'; return; }
+  if (myCatalogFind(myCode)) return myAddCatalogPart(myCode);
+  var myPins = Math.min(64, Math.max(1, parseInt(document.getElementById('myNewPins').value) || 2));
+  var myName = document.getElementById('myNewName').value || myCode;
+  var myComp = myNewComponent(myName, 8, Math.max(4, Math.ceil(myPins / 2) * 2.5), myBoard.width / 2, myBoard.height / 2, '');
+  myResizePins(myComp, myPins);
+  myComp.lcsc = myCode;
+  mySelected = myComp.id;
+  myShowParts(false);
   myRefresh();
 }
 
@@ -2367,7 +2408,7 @@ function myBuildKiCad() {
   });
   var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v020"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v021"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
   return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
