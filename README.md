@@ -26,5 +26,3 @@ and see if you can design a pcb that an engineer would understand what you want.
 
 
 ---
-
-<img src="https://img.youtube.com/vi/0OLsLl-CBHQ/hqdefault.jpg" width=100 />
