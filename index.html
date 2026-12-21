@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v021</title>
+<title>Software to PCB Bridge v022</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:auto minmax(0,1fr) 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -40,7 +40,7 @@ pre{white-space:pre-wrap;margin:0}
 </div>
 
 <div id="myBar">
-  <b>Software to PCB Bridge v021</b>
+  <b>Software to PCB Bridge v022</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   <button onclick="myShowParts(true)">Find a real part</button>
@@ -95,6 +95,7 @@ pre{white-space:pre-wrap;margin:0}
     <button onclick="mySetMode('traces')">V-One traces</button>
     <button onclick="mySetMode('paste')">V-One paste</button>
     Trace mm <input id="myTraceW" type="number" value="0.4" step="0.05" min="0.1" style="width:60px" onchange="myBuild3d()">
+    <div>Download for the V-One software: <button onclick="myDownloadGerber('copper')">Ink .gtl</button> <button onclick="myDownloadGerber('paste')">Paste .gtp</button> <button onclick="myDownloadGerber('drill')">Holes .txt</button></div>
     <div id="myVreport"></div>
   </div>
   <div id="myTip" style="display:none;position:absolute;pointer-events:none;background:rgba(0,0,0,0.85);color:#fff;padding:3px 7px;border-radius:3px;z-index:6;max-width:320px"></div>
@@ -390,6 +391,7 @@ function myVpad(myC, myIdx) {
       if (myC.kind === 'NPN SOT-23') myY = Math.sign(myY) * 0.95;
     }
   }
+  if (myC.padSize) { myW = myC.padSize[0]; myH = myC.padSize[1]; }
   var myTht = myC.pins[myIdx].tht;
   if (myTht) {
     myW = myH = myRingSize;
@@ -576,6 +578,65 @@ function myDrawVone() {
   myReport.innerHTML = myFix + '<div>' + (myBad.length ? myBad.length + ' problem(s):<br>' + myBad.map(myEsc).join('<br>') : (myCross.length ? 'No other problems' : 'No problems found by these checks')) + '</div>' +
     (myHoles ? '<div>' + myHoles + ' hole(s) to drill. A THT part mounted on the back has its pins mirrored: check its pinout.</div>' : '') +
     '<small>Preview only. Pad sizes are approximate' + (myGuess ? ', and some parts use a generic 2 x 1.2 mm pad' : '') + '. Move parts and bend traces in the 3D view.</small>';
+}
+
+function myVoneShapes() {
+  var myPads = [], mySegs = [];
+  myBoard.components.forEach(function(myC) {
+    myC.pins.forEach(function(myPin, myI) { myPads.push(myVpad(myC, myI)); });
+  });
+  myBoard.connections.forEach(function(myK) {
+    var myA = myGet(myK.from), myB = myGet(myK.to);
+    if (!myA || !myB || !myA.pins[myK.fromPin] || !myB.pins[myK.toPin]) return;
+    var myPts = [myVpad(myA, myK.fromPin)].concat(myK.waypoints || [], [myVpad(myB, myK.toPin)]);
+    for (var myI = 0; myI < myPts.length - 1; myI++) mySegs.push([myPts[myI], myPts[myI + 1]]);
+  });
+  return {pads:myPads, segs:mySegs};
+}
+
+// Gerber numbers: millimetres, 4.6 format. The page y goes down, Gerber y goes up.
+function myGxy(myP) { return 'X' + Math.round(myP.x * 1000000) + 'Y' + Math.round((myBoard.height - myP.y) * 1000000); }
+
+function myPadRegion(myP) {
+  var myC = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(function(myM) {
+    var myX = myM[0] * myP.w / 2, myY = myM[1] * myP.h / 2;
+    return myGxy({x:myP.x + myX * Math.cos(myP.a) - myY * Math.sin(myP.a), y:myP.y + myX * Math.sin(myP.a) + myY * Math.cos(myP.a)});
+  });
+  return ['G36*', myC[0] + 'D02*'].concat(myC.slice(1).map(function(myT) { return myT + 'D01*'; }), ['G37*']);
+}
+
+function myMakeGerber(myKind) {
+  var myS = myVoneShapes(), myTw = +document.getElementById('myTraceW').value || 0.4;
+  var myOut = ['G04 Software to PCB Bridge v022 ' + myKind + '*', '%FSLAX46Y46*%', '%MOMM*%', myKind === 'copper' ? '%TF.FileFunction,Copper,L1,Top*%' : '%TF.FileFunction,Paste,Top*%',
+    '%ADD10C,' + myTw.toFixed(3) + '*%', '%ADD11C,' + myRingSize.toFixed(3) + '*%', '%LPD*%', 'G01*'];
+  myS.pads.forEach(function(myP) {
+    if (!myP.tht) myOut = myOut.concat(myPadRegion(myP));
+    else if (myKind === 'copper') myOut.push('D11*', myGxy(myP) + 'D03*');
+  });
+  if (myKind === 'copper') {
+    myOut.push('D10*');
+    myS.segs.forEach(function(myG) { myOut.push(myGxy(myG[0]) + 'D02*', myGxy(myG[1]) + 'D01*'); });
+  }
+  myOut.push('M02*');
+  return myOut.join('\n') + '\n';
+}
+
+function myMakeDrill() {
+  var myHoles = myVoneShapes().pads.filter(function(myP) { return myP.tht; });
+  if (!myHoles.length) return '';
+  return ['M48', '; Software to PCB Bridge v022', 'METRIC,TZ', 'T01C' + myHoleSize.toFixed(3), '%', 'T01'].concat(myHoles.map(function(myP) {
+    return 'X' + myP.x.toFixed(3) + 'Y' + (myBoard.height - myP.y).toFixed(3);
+  }), ['M30']).join('\n') + '\n';
+}
+
+function myDownloadGerber(myKind) {
+  var myText = myKind === 'drill' ? myMakeDrill() : myMakeGerber(myKind);
+  if (!myText) { myMsg('No through holes on this board, so there is no drill file.'); return; }
+  var myExt = {copper:'-top-copper.gtl', paste:'-top-paste.gtp', drill:'-holes.txt'}[myKind];
+  var myLink = document.createElement('a');
+  myLink.href = URL.createObjectURL(new Blob([myText], {type:'text/plain'}));
+  myLink.download = (myBoard.name || 'board').replace(/[^A-Za-z0-9]+/g, '-') + myExt;
+  myLink.click();
 }
 
 function myToggle(myKey) {
@@ -1015,6 +1076,15 @@ var myPrebuilds = [
       [3, 4, 'Digital', 'BASE', '2', 'B', [[34, 9], [34, 12.05]]], [1, 5, 'Power', '3V3', '1', '1', [[12, 3]]], [5, 6, 'Digital', 'LED_A', '2', 'A', [[45, 3]]],
       [6, 4, 'Digital', 'LED_K', 'K', 'C', [[45, 13]]], [4, 1, 'Ground', 'GND', 'E', '2', [[36.9, 19], [12, 19]]]],
     notes:[]},
+  {name:'V-One class board: IMU + tilt LED + jumper', w:50, h:21,
+    parts:[['Edge pads (solder SMD to PTH adapters)', 2.5, 10.2, 4, 11.81, 'Top to bottom: GND, 3V3, SDA, SCL. 2.54 mm pitch', '3.3V', 'I2C', ['GND', '3V3', 'SDA', 'SCL'], '', 0, [[0, -3.81], [0, -1.27], [0, 1.27], [0, 3.81]], [2.5, 1.6], 'J1'],
+      ['LSM6DS3 IMU module (4 pin)', 9.4, 5, 40, 5, 'Bare LSM6DS3 chip is LGA-14 with 0.5 mm pitch: too fine for the V-One (0.65 mm minimum). Use a breakout and match its pin names', '3.3V', 'I2C', ['GND', '3V3', 'SDA', 'SCL'], '', 0, [[-3.81, 0], [-1.27, 0], [1.27, 0], [3.81, 0]], [1.6, 2.5], 'U1'],
+      myQ(10, 8, 'C17888', '0 ohm jumper: the GND trace runs between its two pads').concat(90),
+      ['SMD tilt switch', 7.8, 3, 15, 4, 'Example: OncQue RBS020902, 7.8 x 3 mm. Check pad layout in its datasheet', '', '', ['1', '2'], '', 0, [[-3, 0], [3, 0]], [2, 2], 'SW1'],
+      myQ(22, 4, 'C8218', 'LED resistor 200 ohm'), myQ(27, 4, 'C2297', 'Green LED lights when tilted').concat(180)],
+    links:[[0, 1, 'Ground', 'GND', 'GND', 'GND', [[36.19, 8]]], [0, 1, 'Power', '3V3', '3V3', '3V3', [[38.73, 10.54]]], [0, 1, 'I2C', 'SDA', 'SDA', 'SDA', [[41.27, 13.08]]], [0, 1, 'I2C', 'SCL', 'SCL', 'SCL', [[43.81, 15.62]]],
+      [0, 2, 'Power', '3V3', '3V3', '2', [[10, 10.54]]], [2, 3, 'Power', '3V3_BRIDGE', '1', '1', [[10, 4]]], [3, 4, 'Digital', 'TILT_OUT', '2', '1'], [4, 5, 'Digital', 'LED_A', '2', 'A'], [5, 0, 'Ground', 'GND', 'K', 'GND', [[28, 8]]]],
+    notes:[['Self test: tilt the board and the green LED lights', 'Low'], ['Connect to a XIAO ESP32S3: GND, 3V3, SDA to D4, SCL to D5', 'Low'], ['The 0 ohm jumper lets the 3V3 line hop over the GND trace on a single layer', 'Low']]},
   {name:'Coin cell + resistor + LED', w:60, h:40,
     parts:[['Coin cell holder', 22, 18, 14, 20, 'Battery holder', '3V', '', ['+', '-'], 'C70377'], ['Resistor 1k', 5, 2.5, 34, 20, 'Current limiting', '', '', ['1', '2'], 'C4410'], ['LED red', 5, 2.5, 48, 20, 'Indicator LED', '2V, 10mA', '', ['K', 'A'], 'C84256']],
     links:[[0, 1, 'Power', 'VBAT', '+', '1'], [1, 2, 'Digital', 'LED_A', '2', 'A'], [2, 0, 'Ground', 'GND', 'K', '-']],
@@ -1098,6 +1168,9 @@ function myLoadPrebuild(myIndex) {
     var myComp = myNewComponent.apply(null, myPart);
     if (myPart[9]) myUsePart(myComp, myPart[9]);
     myComp.rot = myPart[10] || 0;
+    if (myPart[11]) myPart[11].forEach(function(myXY, myI) { myComp.pins[myI].moved = true; myComp.pins[myI].lx = myXY[0]; myComp.pins[myI].ly = myXY[1]; });
+    if (myPart[12]) myComp.padSize = myPart[12];
+    if (myPart[13]) myComp.label = myPart[13];
     return myComp;
   });
   myP.links.forEach(function(myL) {
@@ -2408,7 +2481,7 @@ function myBuildKiCad() {
   });
   var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v021"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v022"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
   return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
