@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Software to PCB Bridge v022</title>
+<title>Software to PCB Bridge v023</title>
 <style>
 body{margin:0;font:13px sans-serif;display:grid;grid-template-columns:290px 1fr 290px;grid-template-rows:auto minmax(0,1fr) 26px;height:100vh;background:#1e1e1e;color:#ddd}
 #myBar{grid-column:1/4;background:#333;padding:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -40,10 +40,11 @@ pre{white-space:pre-wrap;margin:0}
 </div>
 
 <div id="myBar">
-  <b>Software to PCB Bridge v022</b>
+  <b>Software to PCB Bridge v023</b>
   <select id="myPre" style="width:auto" onchange="myLoadPrebuild(this.value)"></select>
   <button onclick="myAddComponent()" title="An empty box you describe yourself (ICs, modules)">Add Component</button>
   <button onclick="myShowParts(true)">Find a real part</button>
+  <button onclick="myExportAll()">Export Gerber zip</button>
   <button onclick="document.getElementById('myFile').click()">Import JSON</button>
   <button onclick="myExportEasyEda()" title="Schematic for EasyEDA Standard: File > Open > EasyEDA Source">Export EasyEDA schematic</button>
   <button onclick="myExportKiCad()" title="KiCad 8 schematic + project file. Also opens in Altium Designer (Import Wizard), EasyEDA and Altium 365 Viewer">Export KiCad schematic</button>
@@ -127,6 +128,7 @@ pre{white-space:pre-wrap;margin:0}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 var myUnit = 0.254; // one EasyEDA Standard unit in mm (verify against a real file)
 var myTypeColors = {Power:0xff3333, Ground:0x999999, Digital:0x33cc33, Analog:0xffaa00, SPI:0x3399ff, I2C:0xcc66ff, UART:0x00cccc, USB:0xffff00, CAN:0xff66aa, Other:0xffffff};
@@ -607,7 +609,7 @@ function myPadRegion(myP) {
 
 function myMakeGerber(myKind) {
   var myS = myVoneShapes(), myTw = +document.getElementById('myTraceW').value || 0.4;
-  var myOut = ['G04 Software to PCB Bridge v022 ' + myKind + '*', '%FSLAX46Y46*%', '%MOMM*%', myKind === 'copper' ? '%TF.FileFunction,Copper,L1,Top*%' : '%TF.FileFunction,Paste,Top*%',
+  var myOut = ['G04 Software to PCB Bridge v023 ' + myKind + '*', '%FSLAX46Y46*%', '%MOMM*%', myKind === 'copper' ? '%TF.FileFunction,Copper,L1,Top*%' : '%TF.FileFunction,Paste,Top*%',
     '%ADD10C,' + myTw.toFixed(3) + '*%', '%ADD11C,' + myRingSize.toFixed(3) + '*%', '%LPD*%', 'G01*'];
   myS.pads.forEach(function(myP) {
     if (!myP.tht) myOut = myOut.concat(myPadRegion(myP));
@@ -624,9 +626,41 @@ function myMakeGerber(myKind) {
 function myMakeDrill() {
   var myHoles = myVoneShapes().pads.filter(function(myP) { return myP.tht; });
   if (!myHoles.length) return '';
-  return ['M48', '; Software to PCB Bridge v022', 'METRIC,TZ', 'T01C' + myHoleSize.toFixed(3), '%', 'T01'].concat(myHoles.map(function(myP) {
+  return ['M48', '; Software to PCB Bridge v023', 'METRIC,TZ', 'T01C' + myHoleSize.toFixed(3), '%', 'T01'].concat(myHoles.map(function(myP) {
     return 'X' + myP.x.toFixed(3) + 'Y' + (myBoard.height - myP.y).toFixed(3);
   }), ['M30']).join('\n') + '\n';
+}
+
+function myMakeOutline() {
+  var myW = myBoard.width, myH = myBoard.height;
+  var myC = [[0, 0], [myW, 0], [myW, myH], [0, myH], [0, 0]].map(function(myP) { return myGxy({x:myP[0], y:myP[1]}); });
+  return ['G04 Software to PCB Bridge v023 outline*', '%FSLAX46Y46*%', '%MOMM*%', '%TF.FileFunction,Profile,NP*%', '%ADD12C,0.100*%', '%LPD*%', 'G01*', 'D12*', myC[0] + 'D02*'].concat(
+    myC.slice(1).map(function(myT) { return myT + 'D01*'; }), ['M02*']).join('\n') + '\n';
+}
+
+function mySaveBlob(myName, myBlob) {
+  var myLink = document.createElement('a');
+  myLink.href = URL.createObjectURL(myBlob);
+  myLink.download = myName;
+  myLink.click();
+}
+
+function myExportAll() {
+  var myBase = (myBoard.name || 'board').replace(/[^A-Za-z0-9]+/g, '-');
+  var myFiles = [[myBase + '-top-copper.gtl', myMakeGerber('copper')], [myBase + '-top-paste.gtp', myMakeGerber('paste')], [myBase + '-outline.gko', myMakeOutline()]];
+  var myDrill = myMakeDrill();
+  if (myDrill) myFiles.push([myBase + '-holes.txt', myDrill]);
+  myFiles.push(['README.txt', 'Top layer only, millimetres.\nV-One: load the .gtl for silver ink, the .gtp for solder paste' + (myDrill ? ' and the holes .txt for drilling' : '') + '.\nDo not load the outline (.gko) into the V-One: it would be printed as ink. It is for other tools.\nThese files have not been checked in the Voltera software: look at them there before printing.\n']);
+  if (!window.JSZip) {
+    myFiles.forEach(function(myF) { mySaveBlob(myF[0], new Blob([myF[1]], {type:'text/plain'})); });
+    return;
+  }
+  var myZip = new JSZip();
+  myFiles.forEach(function(myF) { myZip.file(myF[0], myF[1]); });
+  myZip.generateAsync({type:'blob'}).then(function(myBlob) {
+    mySaveBlob(myBase + '-gerber.zip', myBlob);
+    myMsg('Saved ' + myBase + '-gerber.zip with ' + myFiles.length + ' files.');
+  });
 }
 
 function myDownloadGerber(myKind) {
@@ -1085,6 +1119,16 @@ var myPrebuilds = [
     links:[[0, 1, 'Ground', 'GND', 'GND', 'GND', [[36.19, 8]]], [0, 1, 'Power', '3V3', '3V3', '3V3', [[38.73, 10.54]]], [0, 1, 'I2C', 'SDA', 'SDA', 'SDA', [[41.27, 13.08]]], [0, 1, 'I2C', 'SCL', 'SCL', 'SCL', [[43.81, 15.62]]],
       [0, 2, 'Power', '3V3', '3V3', '2', [[10, 10.54]]], [2, 3, 'Power', '3V3_BRIDGE', '1', '1', [[10, 4]]], [3, 4, 'Digital', 'TILT_OUT', '2', '1'], [4, 5, 'Digital', 'LED_A', '2', 'A'], [5, 0, 'Ground', 'GND', 'K', 'GND', [[28, 8]]]],
     notes:[['Self test: tilt the board and the green LED lights', 'Low'], ['Connect to a XIAO ESP32S3: GND, 3V3, SDA to D4, SCL to D5', 'Low'], ['The 0 ohm jumper lets the 3V3 line hop over the GND trace on a single layer', 'Low']]},
+  {name:'V-One class board v2: 6-pin IMU (small pads)', w:50, h:21,
+    parts:[['Edge pads (solder SMD to PTH adapters)', 2.5, 10.2, 4, 11.81, 'Top to bottom: GND, 3V3, SDA, SCL. 2.54 mm pitch', '3.3V', 'I2C', ['GND', '3V3', 'SDA', 'SCL'], '', 0, [[0, -3.81], [0, -1.27], [0, 1.27], [0, 3.81]], [2.5, 1.6], 'J1'],
+      ['IMU 6 pin (1.27 mm pitch)', 7.6, 5, 40, 5, 'Assumed pins for I2C: SDO tied to GND, CS tied to 3V3. Rename pins to match your part', '3.3V', 'I2C', ['SDO', 'GND', '3V3', 'CS', 'SDA', 'SCL'], '', 0, [[-3.175, 0], [-1.905, 0], [-0.635, 0], [0.635, 0], [1.905, 0], [3.175, 0]], [0.8, 2.5], 'U1'],
+      myQ(10, 8, 'C17888', '0 ohm jumper: the GND trace runs between its two pads').concat(90),
+      ['SMD tilt switch', 7.8, 3, 15, 4, 'Example: OncQue RBS020902, 7.8 x 3 mm. Check pad layout in its datasheet', '', '', ['1', '2'], '', 0, [[-3, 0], [3, 0]], [2, 2], 'SW1'],
+      myQ(22, 4, 'C8218', 'LED resistor 200 ohm'), myQ(27, 4, 'C2297', 'Green LED lights when tilted').concat(180)],
+    links:[[0, 1, 'Ground', 'GND', 'GND', 'GND', [[38.095, 8]]], [0, 1, 'Power', '3V3', '3V3', '3V3', [[39.365, 10.54]]], [0, 1, 'I2C', 'SDA', 'SDA', 'SDA', [[41.905, 13.08]]], [0, 1, 'I2C', 'SCL', 'SCL', 'SCL', [[43.175, 15.62]]],
+      [1, 1, 'Ground', 'SDO_GND', 'SDO', 'GND'], [1, 1, 'Power', 'CS_3V3', 'CS', '3V3'],
+      [0, 2, 'Power', '3V3', '3V3', '2', [[10, 10.54]]], [2, 3, 'Power', '3V3_BRIDGE', '1', '1', [[10, 4]]], [3, 4, 'Digital', 'TILT_OUT', '2', '1'], [4, 5, 'Digital', 'LED_A', '2', 'A'], [5, 0, 'Ground', 'GND', 'K', 'GND', [[28, 8]]]],
+    notes:[['Test whether the V-One can print the 1.27 mm pitch pads: try a trace width of 0.25 to 0.3 mm', 'Medium'], ['Self test: tilt the board and the green LED lights', 'Low'], ['Connect to a XIAO ESP32S3: GND, 3V3, SDA to D4, SCL to D5', 'Low']]},
   {name:'Coin cell + resistor + LED', w:60, h:40,
     parts:[['Coin cell holder', 22, 18, 14, 20, 'Battery holder', '3V', '', ['+', '-'], 'C70377'], ['Resistor 1k', 5, 2.5, 34, 20, 'Current limiting', '', '', ['1', '2'], 'C4410'], ['LED red', 5, 2.5, 48, 20, 'Indicator LED', '2V, 10mA', '', ['K', 'A'], 'C84256']],
     links:[[0, 1, 'Power', 'VBAT', '+', '1'], [1, 2, 'Digital', 'LED_A', '2', 'A'], [2, 0, 'Ground', 'GND', 'K', '-']],
@@ -2481,7 +2525,7 @@ function myBuildKiCad() {
   });
   var myPaperW = Math.max(297, Math.ceil((myMaxX + 300) * 0.127 / 10) * 10), myPaperH = Math.max(210, Math.ceil((myMaxY + 200 + myLines.length * 16) * 0.127 / 10) * 10);
   var myText = '(kicad_sch (version 20231120) (generator "eeschema") (generator_version "8.0") (uuid ' + myKiStr(myRoot) + ')\n  (paper "User" ' + myPaperW + ' ' + myPaperH + ')\n' +
-    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v022"))\n' +
+    '  (title_block (title ' + myKiStr('Board: ' + myBoard.name + ' (' + myBoard.width + ' x ' + myBoard.height + ' mm)') + ') (comment 1 "Made with Software to PCB Bridge v023"))\n' +
     '  (lib_symbols\n' + myLibText.join('\n') + ')\n' + myBody.join('\n') + '\n  (sheet_instances (path "/" (page "1")))\n)\n';
   return {text:myText, file:myFile, parts:myParts.length, warnings:myWarn, noFoot:myNoFoot, placeholder:myPlace, links:myRoute.links, wired:myRoute.wired};
 }
