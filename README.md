@@ -15,7 +15,7 @@ https://hpssjellis.github.io/easy-web-pcb-planner/index.html
 
 and see if you can design a pcb that an engineer would understand what you want.
 
-![<img src="https://img.youtube.com/vi/N62ZdJeLsMw/hqdefault.jpg" width=100 />](https://youtu.be/N62ZdJeLsMw)
+![https://img.youtube.com/vi/N62ZdJeLsMw/hqdefault.jpg](https://youtu.be/N62ZdJeLsMw)
 
 
 
